@@ -3,6 +3,7 @@
 
   var Avatar = global.CM.Avatar;
   var Network = global.CM.Network;
+  var Storage = global.CM.Storage || (Network && Network.Storage);
 
   var STORAGE_PROFILE_KEY = 'cakmamono_profile_v1';
   var STORAGE_SESSION_KEY = 'cakmamono_session';
@@ -19,13 +20,31 @@
     pickerEyes: document.getElementById('picker-eyes'),
     pickerMouth: document.getElementById('picker-mouth'),
     pickerShirt: document.getElementById('picker-shirt'),
+    resumeMatchCard: document.getElementById('resume-match-card'),
+    resumeCardTitle: document.getElementById('resume-card-title'),
+    resumeCardBadge: document.getElementById('resume-card-badge'),
+    resumeCardTime: document.getElementById('resume-card-time'),
+    resumeCardMeta: document.getElementById('resume-card-meta'),
+    btnResumeActiveMatch: document.getElementById('btn-resume-active-match'),
+    btnClearActiveMatch: document.getElementById('btn-clear-active-match'),
     modeTabsWrap: document.getElementById('mode-tabs-wrap'),
     onlineEntryView: document.getElementById('online-entry-view'),
     onlineRosterView: document.getElementById('online-roster-view'),
     localSetupView: document.getElementById('local-setup-view'),
+    localResumeBanner: document.getElementById('local-resume-banner'),
+    localResumeMeta: document.getElementById('local-resume-meta'),
+    btnResumeLocalSave: document.getElementById('btn-resume-local-save'),
     btnCreateRoom: document.getElementById('btn-create-room'),
     joinCodeInput: document.getElementById('join-code-input'),
     btnJoinRoom: document.getElementById('btn-join-room'),
+    btnRejoinLiveRoom: document.getElementById('btn-rejoin-live-room'),
+    recentRoomsWrap: document.getElementById('recent-rooms-wrap'),
+    recentRoomsList: document.getElementById('recent-rooms-list'),
+    rejoinSeatPicker: document.getElementById('rejoin-seat-picker'),
+    rejoinSeatTitle: document.getElementById('rejoin-seat-title'),
+    rejoinSeatSub: document.getElementById('rejoin-seat-sub'),
+    rejoinSeatList: document.getElementById('rejoin-seat-list'),
+    btnCancelSeatPicker: document.getElementById('btn-cancel-seat-picker'),
     activeRoomCode: document.getElementById('active-room-code'),
     btnCopyCode: document.getElementById('btn-copy-code'),
     btnCopyLink: document.getElementById('btn-copy-link'),
@@ -77,20 +96,24 @@
       var raw = localStorage.getItem(STORAGE_PROFILE_KEY);
       if (raw) {
         var parsed = JSON.parse(raw);
-        return {
+        var loaded = {
           playerId: parsed.playerId || 'p-' + Math.random().toString(36).slice(2, 9),
           name: (parsed.name || 'Patron').slice(0, 18),
           avatar: Avatar.sanitizeAvatar(parsed.avatar)
         };
+        if (!parsed.playerId) saveProfile(loaded);
+        return loaded;
       }
     } catch (e) {
       // ignore storage errors
     }
-    return {
+    var fresh = {
       playerId: 'p-' + Math.random().toString(36).slice(2, 9),
       name: 'Patron',
       avatar: Avatar.createDefaultAvatar(0)
     };
+    saveProfile(fresh);
+    return fresh;
   }
 
   function saveProfile(profile) {
@@ -103,13 +126,17 @@
 
   var state = {
     profile: loadProfile(),
+    sessionPlayerId: null,
     mode: 'online',
     roomRole: null, // 'host' | 'guest'
     roomCode: null,
     lobbyClient: null,
+    activeProbe: null,
     roster: [],
     guestReady: false,
-    localRoster: []
+    localRoster: [],
+    activeSavedMatch: null,
+    localSavedMatch: null
   };
 
   function initLocalRoster() {
@@ -250,7 +277,8 @@
       }
       var row = document.createElement('div');
       row.className = 'roster-slot';
-      var isSelf = p.id === state.profile.playerId;
+      var selfPid = state.sessionPlayerId || state.profile.playerId;
+      var isSelf = p.id === selfPid;
 
       var badges = '';
       if (p.isHost) badges += '<span class="pill pill-gold">👑 Kurucu</span>';
@@ -308,9 +336,284 @@
     }
   }
 
+  function hideRejoinSeatPicker() {
+    if (els.rejoinSeatPicker) els.rejoinSeatPicker.classList.add('hidden');
+    if (els.rejoinSeatList) els.rejoinSeatList.innerHTML = '';
+  }
+
+  function renderSavedMatchesUI() {
+    if (!Storage) return;
+
+    var active = Storage.loadActiveMatch();
+    var recent = Storage.getRecentRooms();
+
+    // Only show resume card if user has an unfinished online match OR a local match with saved state
+    if (active && (active.mode === 'online' || active.hasSavedState)) {
+      state.activeSavedMatch = active;
+      var playerNames = (active.players || [])
+        .map(function (p) {
+          return p.name;
+        })
+        .filter(Boolean)
+        .join(', ');
+
+      if (active.mode === 'local') {
+        els.resumeCardTitle.textContent = 'Kayıtlı Yerel Maçın Devam Ediyor';
+        els.btnResumeActiveMatch.textContent = '▶️ Yerel Maça Devam Et (Tur ' + (active.turnNumber || 1) + ')';
+      } else if (active.isHost) {
+        els.resumeCardTitle.textContent = 'Online Odan: ' + active.roomCode + ' (Kurucu)';
+        els.btnResumeActiveMatch.textContent = active.hasSavedState
+          ? '👑 Odayı Yeniden Aç ve Devam Et (' + active.roomCode + ')'
+          : '👑 Odaya Geri Dön (' + active.roomCode + ')';
+      } else {
+        els.resumeCardTitle.textContent = 'Online Oda: ' + active.roomCode;
+        els.btnResumeActiveMatch.textContent = '🔄 Odaya Tekrar Bağlan (' + active.roomCode + ')';
+      }
+
+      els.resumeCardBadge.textContent = 'Tur ' + (active.turnNumber || 1);
+      els.resumeCardTime.textContent = Storage.formatTimeAgo(active.savedAt);
+      els.resumeCardMeta.textContent =
+        (active.mode === 'online'
+          ? (active.isHost ? '👑 Kurucu • ' : '🎮 Oyuncu • ') + 'Oda Kodu: ' + active.roomCode
+          : '🤖 Tek Cihaz / Botlu Oyun') + (playerNames ? ' • ' + playerNames : '');
+      els.resumeMatchCard.classList.remove('hidden');
+    } else {
+      state.activeSavedMatch = null;
+      els.resumeMatchCard.classList.add('hidden');
+    }
+
+    // Recent Online Rooms quick chips
+    var onlineRecent = recent.filter(function (r) {
+      return r.mode === 'online';
+    });
+    if (els.recentRoomsWrap && els.recentRoomsList) {
+      if (onlineRecent.length > 0) {
+        els.recentRoomsList.innerHTML = '';
+        onlineRecent.slice(0, 4).forEach(function (rec) {
+          var chip = document.createElement('div');
+          chip.className = 'recent-room-chip';
+
+          var goBtn = document.createElement('button');
+          goBtn.type = 'button';
+          goBtn.className = 'recent-room-chip-btn';
+          goBtn.innerHTML =
+            '<span>' +
+            (rec.isHost ? '👑' : '🔄') +
+            '</span>' +
+            '<span>' +
+            escapeHtml(rec.roomCode) +
+            '</span>' +
+            '<span style="opacity:0.75;font-weight:600;">• T' +
+            (rec.turnNumber || 1) +
+            '</span>';
+          goBtn.title = rec.isHost
+            ? 'Bu odayı kurucu olarak kaldığın yerden yeniden aç'
+            : 'Bu devam eden odaya tekrar bağlan';
+          goBtn.addEventListener('click', function () {
+            if (rec.isHost && rec.hasSavedState) {
+              resumeSavedRecord(rec);
+            } else {
+              els.joinCodeInput.value = rec.roomCode;
+              rejoinActiveRoom(rec.roomCode, false, rec.selfPlayerId);
+            }
+          });
+
+          var delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'recent-room-del-btn';
+          delBtn.textContent = '✕';
+          delBtn.title = 'Bu oda kaydını sil';
+          delBtn.addEventListener('click', function () {
+            Storage.removeRecentRoom(rec.roomCode, rec.mode);
+            renderSavedMatchesUI();
+          });
+
+          chip.appendChild(goBtn);
+          chip.appendChild(delBtn);
+          els.recentRoomsList.appendChild(chip);
+        });
+        els.recentRoomsWrap.classList.remove('hidden');
+      } else {
+        els.recentRoomsWrap.classList.add('hidden');
+      }
+    }
+
+    // Local tab saved-game banner
+    var localSave = recent.find(function (r) {
+      return r.mode === 'local' && r.hasSavedState;
+    });
+    state.localSavedMatch = localSave || null;
+    if (els.localResumeBanner && els.localResumeMeta) {
+      if (localSave) {
+        var names = (localSave.players || [])
+          .map(function (p) {
+            return p.name;
+          })
+          .join(', ');
+        els.localResumeMeta.textContent =
+          'Tur ' + (localSave.turnNumber || 1) + ' • ' + Storage.formatTimeAgo(localSave.savedAt) + (names ? ' • ' + names : '');
+        els.localResumeBanner.classList.remove('hidden');
+      } else {
+        els.localResumeBanner.classList.add('hidden');
+      }
+    }
+  }
+
+  function resumeSavedRecord(rec) {
+    if (!rec || !rec.roomCode) return;
+    var pid = rec.selfPlayerId || state.profile.playerId;
+    var sessionData = {
+      roomCode: rec.roomCode,
+      mode: rec.mode || 'online',
+      isHost: Boolean(rec.isHost),
+      selfPlayerId: pid,
+      selfPlayerName: rec.selfPlayerName || state.profile.name,
+      players: rec.players || []
+    };
+    try {
+      sessionStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(sessionData));
+    } catch (e) {
+      // ignore
+    }
+    var targetUrl =
+      'game.html?room=' +
+      encodeURIComponent(rec.roomCode) +
+      '&role=' +
+      (rec.isHost ? 'host' : 'guest') +
+      '&pid=' +
+      encodeURIComponent(pid) +
+      '&mode=' +
+      encodeURIComponent(rec.mode || 'online') +
+      '&resume=1';
+    setStatus('Oyun tahtasına geri bağlanılıyor (' + rec.roomCode + ')...', false);
+    leaveOnlineRoom(true);
+    global.location.href = targetUrl;
+  }
+
+  function renderRejoinSeatPicker(info) {
+    if (!els.rejoinSeatPicker || !els.rejoinSeatList) return;
+    els.rejoinSeatTitle.textContent = '🔄 Aktif Oda Bulundu: ' + (info.roomCode || '');
+    els.rejoinSeatSub.textContent =
+      'Bu oda şu an Tur ' +
+      (info.turnNumber || 1) +
+      ' aşamasında oynanıyor. Devam etmek istediğin çevrimdışı oyuncu koltuğunu seç:';
+    els.rejoinSeatList.innerHTML = '';
+
+    (info.availableSeats || []).forEach(function (seat) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'rejoin-seat-btn';
+      btn.innerHTML =
+        '<div style="display:flex;align-items:center;gap:10px;">' +
+        Avatar.renderAvatarSVG(seat.avatar, 38) +
+        '<div>' +
+        '<div style="font-weight:800;font-size:0.9rem;color:#ffffff;">' +
+        escapeHtml(seat.name) +
+        '</div>' +
+        '<div style="font-size:0.74rem;color:#94a3b8;">💵 ' +
+        Number(seat.cash || 0).toLocaleString('tr-TR') +
+        '₺ • 💳 ' +
+        Number(seat.bank || 0).toLocaleString('tr-TR') +
+        '₺</div>' +
+        '</div>' +
+        '</div>' +
+        '<span class="pill pill-emerald">Bağlan →</span>';
+      btn.addEventListener('click', function () {
+        resumeSavedRecord({
+          roomCode: info.roomCode,
+          mode: 'online',
+          isHost: false,
+          selfPlayerId: seat.id,
+          selfPlayerName: seat.name,
+          players: info.players || []
+        });
+      });
+      els.rejoinSeatList.appendChild(btn);
+    });
+
+    els.rejoinSeatPicker.classList.remove('hidden');
+  }
+
+  function rejoinActiveRoom(codeInput, fromLobbyFallback, preferredPlayerId) {
+    var code = Storage
+      ? Storage.normalizeRoomCode(codeInput)
+      : String(codeInput || '').toUpperCase().replace(/[^A-Z0-9]/g, '').trim();
+    if (code.length < 4) {
+      showToast('Lütfen geçerli bir oda kodu gir.', 'error');
+      return;
+    }
+
+    leaveOnlineRoom(true);
+    hideRejoinSeatPicker();
+    setStatus(
+      fromLobbyFallback
+        ? '"' + code + '" lobide bulunamadı — başlamış aktif oyun odası kontrol ediliyor...'
+        : '"' + code + '" aktif oyun odasına tekrar bağlanılıyor...',
+      false
+    );
+
+    var probePid = preferredPlayerId || state.profile.playerId;
+    state.activeProbe = Network.probeActiveGame(
+      code,
+      { id: probePid, name: state.profile.name },
+      {
+        onFound: function (info) {
+          state.activeProbe = null;
+          if (info.gameOver) {
+            setStatus('"' + code + '" odasındaki oyun zaten sona ermiş.', true);
+            showToast('Bu odadaki oyun sona ermiş.', 'error');
+            return;
+          }
+          if (info.matchedPlayerId) {
+            showToast('✅ Aktif oda bulundu (Tur ' + (info.turnNumber || 1) + ')! Geri bağlanılıyor...', 'success');
+            resumeSavedRecord({
+              roomCode: info.roomCode || code,
+              mode: 'online',
+              isHost: false,
+              selfPlayerId: info.matchedPlayerId,
+              selfPlayerName: state.profile.name,
+              players: info.players || []
+            });
+            return;
+          }
+          if (info.availableSeats && info.availableSeats.length > 0) {
+            setStatus('Aktif oda bulundu! Aşağıdan kendi oyuncu koltuğunu seçerek devam edebilirsin.', false);
+            renderRejoinSeatPicker(info);
+            return;
+          }
+          var fullMsg =
+            '"' + code + '" odası şu an aktif oyunda (Tur ' + (info.turnNumber || 1) + ') ancak boş/çevrimdışı koltuk bulunmuyor.';
+          setStatus(fullMsg, true);
+          showToast(fullMsg, 'error');
+        },
+        onNotFound: function (reason) {
+          state.activeProbe = null;
+          // If this browser is actually the Host with a locally saved unfinished state for this code, restore it!
+          var hostSave = Storage ? Storage.loadGameState(code) : null;
+          if (hostSave && hostSave.session && hostSave.session.isHost && hostSave.state && hostSave.state.phase !== 'GAME_OVER') {
+            showToast('👑 Bu odanın kayıtlı kurucu yedeği bulundu! Oda yeniden açılıyor...', 'success');
+            resumeSavedRecord({
+              roomCode: code,
+              mode: 'online',
+              isHost: true,
+              selfPlayerId: hostSave.session.selfPlayerId || state.profile.playerId,
+              selfPlayerName: hostSave.session.selfPlayerName || state.profile.name,
+              players: hostSave.state.players || []
+            });
+            return;
+          }
+          setStatus(reason || 'Bu oda kodu bulunamadı: ' + code, true);
+          showToast(reason || 'Bu oda kodu bulunamadı: ' + code, 'error');
+        }
+      }
+    );
+  }
+
   function createOnlineRoom() {
     leaveOnlineRoom(true);
+    hideRejoinSeatPicker();
     setStatus('Online oda kuruluyor...', false);
+    state.sessionPlayerId = state.profile.playerId;
     var hostPlayer = {
       id: state.profile.playerId,
       name: state.profile.name,
@@ -343,16 +646,20 @@
   }
 
   function joinOnlineRoom(codeInput) {
-    var code = String(codeInput || '').toUpperCase().replace(/[^A-Z0-9]/g, '').trim();
+    var code = Storage
+      ? Storage.normalizeRoomCode(codeInput)
+      : String(codeInput || '').toUpperCase().replace(/[^A-Z0-9]/g, '').trim();
     if (code.length < 4) {
       showToast('Lütfen geçerli bir oda kodu gir.', 'error');
       return;
     }
     leaveOnlineRoom(true);
+    hideRejoinSeatPicker();
     setStatus('"' + code + '" odasına bağlanılıyor...', false);
     state.roomRole = 'guest';
     state.roomCode = code;
     state.guestReady = false;
+    state.sessionPlayerId = state.profile.playerId;
 
     state.lobbyClient = new Network.LobbyGuest({
       roomCode: code,
@@ -361,6 +668,9 @@
         name: state.profile.name,
         avatar: state.profile.avatar,
         color: state.profile.avatar.bgColor
+      },
+      onIdAssigned: function (assignedId) {
+        state.sessionPlayerId = assignedId;
       },
       onConnected: function () {
         els.onlineEntryView.classList.add('hidden');
@@ -373,7 +683,11 @@
         renderOnlineRoster();
       },
       onStartGame: function (matchConfig) {
-        launchGameTransition(matchConfig, false);
+        launchGameTransition(matchConfig, false, true);
+      },
+      onNotFound: function (missingCode) {
+        // Lobby room does not exist -> automatically check if the match is ALREADY running!
+        rejoinActiveRoom(missingCode, true);
       },
       onError: function (errMsg) {
         setStatus(errMsg, true);
@@ -383,6 +697,10 @@
   }
 
   function leaveOnlineRoom(silent) {
+    if (state.activeProbe) {
+      state.activeProbe.cancel();
+      state.activeProbe = null;
+    }
     if (state.lobbyClient) {
       state.lobbyClient.destroy();
       state.lobbyClient = null;
@@ -391,18 +709,21 @@
     state.roomCode = null;
     state.roster = [];
     if (!silent) {
+      hideRejoinSeatPicker();
       els.onlineEntryView.classList.remove('hidden');
       els.onlineRosterView.classList.add('hidden');
       setStatus('', false);
     }
   }
 
-  function launchGameTransition(matchConfig, isHost) {
+  function launchGameTransition(matchConfig, isHost, isFresh) {
+    var effectivePid = state.sessionPlayerId || state.profile.playerId;
     var sessionData = {
       roomCode: matchConfig.roomCode,
       mode: matchConfig.mode,
       isHost: isHost,
-      selfPlayerId: state.profile.playerId,
+      selfPlayerId: effectivePid,
+      selfPlayerName: state.profile.name,
       players: matchConfig.players
     };
     try {
@@ -410,15 +731,32 @@
     } catch (e) {
       showToast('Tarayıcı oturumu kaydedilemedi.', 'error');
     }
+    if (Storage) {
+      if (isFresh && (isHost || matchConfig.mode === 'local')) {
+        Storage.clearGameState(matchConfig.roomCode);
+      }
+      Storage.saveActiveMatch({
+        roomCode: matchConfig.roomCode,
+        mode: matchConfig.mode,
+        isHost: isHost,
+        selfPlayerId: effectivePid,
+        selfPlayerName: state.profile.name,
+        players: matchConfig.players,
+        turnNumber: 1,
+        phase: 'PRE_ROLL',
+        hasSavedState: false
+      });
+    }
     var targetUrl =
       'game.html?room=' +
       encodeURIComponent(matchConfig.roomCode) +
       '&role=' +
       (isHost ? 'host' : 'guest') +
       '&pid=' +
-      encodeURIComponent(state.profile.playerId) +
+      encodeURIComponent(effectivePid) +
       '&mode=' +
-      encodeURIComponent(matchConfig.mode);
+      encodeURIComponent(matchConfig.mode) +
+      (isFresh ? '&fresh=1' : '');
 
     setStatus('Oyun tahtası açılıyor...', false);
     if (state.lobbyClient) {
@@ -517,6 +855,47 @@
       });
     });
 
+    if (els.btnResumeActiveMatch) {
+      els.btnResumeActiveMatch.addEventListener('click', function () {
+        if (!state.activeSavedMatch) return;
+        if (state.activeSavedMatch.mode === 'online' && !state.activeSavedMatch.isHost) {
+          rejoinActiveRoom(state.activeSavedMatch.roomCode, false, state.activeSavedMatch.selfPlayerId);
+        } else {
+          resumeSavedRecord(state.activeSavedMatch);
+        }
+      });
+    }
+
+    if (els.btnClearActiveMatch) {
+      els.btnClearActiveMatch.addEventListener('click', function () {
+        if (!Storage || !state.activeSavedMatch) return;
+        Storage.removeRecentRoom(state.activeSavedMatch.roomCode, state.activeSavedMatch.mode);
+        renderSavedMatchesUI();
+        showToast('Kayıtlı oyun temizlendi.', 'info');
+      });
+    }
+
+    if (els.btnResumeLocalSave) {
+      els.btnResumeLocalSave.addEventListener('click', function () {
+        if (state.localSavedMatch) {
+          resumeSavedRecord(state.localSavedMatch);
+        }
+      });
+    }
+
+    if (els.btnRejoinLiveRoom) {
+      els.btnRejoinLiveRoom.addEventListener('click', function () {
+        rejoinActiveRoom(els.joinCodeInput.value, false);
+      });
+    }
+
+    if (els.btnCancelSeatPicker) {
+      els.btnCancelSeatPicker.addEventListener('click', function () {
+        hideRejoinSeatPicker();
+        setStatus('', false);
+      });
+    }
+
     els.btnCreateRoom.addEventListener('click', createOnlineRoom);
     els.btnJoinRoom.addEventListener('click', function () {
       joinOnlineRoom(els.joinCodeInput.value);
@@ -581,7 +960,7 @@
         })
       };
       state.lobbyClient.broadcastStartGame(matchConfig);
-      launchGameTransition(matchConfig, true);
+      launchGameTransition(matchConfig, true, true);
     });
 
     els.btnLocalAddBot.addEventListener('click', function () {
@@ -594,6 +973,7 @@
 
     els.btnStartLocalGame.addEventListener('click', function () {
       if (state.localRoster.length < 2) return;
+      state.sessionPlayerId = state.profile.playerId;
       var matchConfig = {
         roomCode: 'YEREL',
         mode: 'local',
@@ -607,18 +987,31 @@
           };
         })
       };
-      launchGameTransition(matchConfig, true);
+      launchGameTransition(matchConfig, true, true);
     });
+
+    var cleanupLobby = function () {
+      if (state.activeProbe) state.activeProbe.cancel();
+      if (state.lobbyClient) state.lobbyClient.destroy();
+    };
+    global.addEventListener('beforeunload', cleanupLobby);
+    global.addEventListener('pagehide', cleanupLobby);
   }
 
   function init() {
     initLocalRoster();
     renderAvatarBuilder();
+    renderSavedMatchesUI();
     bindEvents();
 
     var params = new URLSearchParams(global.location.search);
+    var rejoinCode = params.get('rejoin');
     var joinCode = params.get('join');
-    if (joinCode) {
+    if (rejoinCode) {
+      els.joinCodeInput.value = rejoinCode.toUpperCase();
+      switchMode('online');
+      rejoinActiveRoom(rejoinCode, false);
+    } else if (joinCode) {
       els.joinCodeInput.value = joinCode.toUpperCase();
       switchMode('online');
       setStatus('Davet bağlantısından geldin! "Odaya Bağlan" butonuna basarak katılabilirsin.', false);

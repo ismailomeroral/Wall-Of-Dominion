@@ -1370,8 +1370,8 @@
   };
 
   Board3DView.prototype.animateDrawEventCard = function (onComplete) {
-    if (!this.eventDeckFlyCard) {
-      if (onComplete) onComplete();
+    if (!this.eventDeckFlyCard || !this.renderer || this.disposed) {
+      if (onComplete) setTimeout(onComplete, 10);
       return;
     }
     this.eventDeckFlyCard.visible = true;
@@ -1383,6 +1383,15 @@
       duration: 0.62,
       onComplete: onComplete
     };
+  };
+
+  Board3DView.prototype.cancelActiveAnimations = function () {
+    this.dieAnim = null;
+    this.pawnAnim = null;
+    this.eventDeckAnim = null;
+    if (this.eventDeckFlyCard) {
+      this.eventDeckFlyCard.visible = false;
+    }
   };
 
   Board3DView.prototype.spawnConstructionBurst = function (x, z, colorHex) {
@@ -1617,8 +1626,8 @@
   };
 
   Board3DView.prototype.animateDieRoll = function (value, onComplete) {
-    if (!this.dieMesh) {
-      if (onComplete) onComplete();
+    if (!this.dieMesh || !this.renderer || this.disposed) {
+      if (onComplete) setTimeout(onComplete, 10);
       return;
     }
     var target = getDieTargetEuler(value);
@@ -1641,8 +1650,8 @@
 
   Board3DView.prototype.animatePawnMove = function (playerId, path, onStep, onComplete) {
     var pawn = this.pawnGroups[playerId];
-    if (!pawn || !path || path.length === 0) {
-      if (onComplete) onComplete();
+    if (!pawn || !this.renderer || this.disposed || !path || path.length === 0) {
+      if (onComplete) setTimeout(onComplete, 10);
       return;
     }
 
@@ -1899,7 +1908,13 @@
       if (t >= 1) {
         var cb = da.onComplete;
         this.dieAnim = null;
-        if (cb) cb();
+        if (cb) {
+          try {
+            cb();
+          } catch (err) {
+            console.error('dieAnim callback error:', err);
+          }
+        }
       }
     }
 
@@ -1926,37 +1941,67 @@
         this.eventDeckFlyCard.visible = false;
         var ecb = ea.onComplete;
         this.eventDeckAnim = null;
-        if (ecb) ecb();
+        if (ecb) {
+          try {
+            ecb();
+          } catch (err) {
+            console.error('eventDeckAnim callback error:', err);
+          }
+        }
       }
     }
 
     if (this.pawnAnim) {
       var pa = this.pawnAnim;
       var pawn = this.pawnGroups[pa.playerId];
-      pa.stepElapsed += dt;
-      var st = Math.min(1, pa.stepElapsed / pa.stepDuration);
-      var px = pa.fromPos.x + (pa.toPos.x - pa.fromPos.x) * st;
-      var pz = pa.fromPos.z + (pa.toPos.z - pa.fromPos.z) * st;
-      var py = 0.24 + Math.sin(st * Math.PI) * 0.68;
-      pawn.position.set(px, py, pz);
+      if (!pawn) {
+        var missCb = pa.onComplete;
+        this.pawnAnim = null;
+        if (missCb) {
+          try {
+            missCb();
+          } catch (err) {
+            console.error('pawnAnim missing-pawn callback error:', err);
+          }
+        }
+      } else {
+        pa.stepElapsed += dt;
+        var st = Math.min(1, pa.stepElapsed / pa.stepDuration);
+        var px = pa.fromPos.x + (pa.toPos.x - pa.fromPos.x) * st;
+        var pz = pa.fromPos.z + (pa.toPos.z - pa.fromPos.z) * st;
+        var py = 0.24 + Math.sin(st * Math.PI) * 0.68;
+        pawn.position.set(px, py, pz);
 
-      if (this.followEnabled) {
-        c.goalTargetX = px * 0.56;
-        c.goalTargetZ = pz * 0.56;
-      }
+        if (this.followEnabled) {
+          c.goalTargetX = px * 0.56;
+          c.goalTargetZ = pz * 0.56;
+        }
 
-      if (st >= 1) {
-        if (CM.SFX && CM.SFX.playPawnHop) CM.SFX.playPawnHop();
-        if (pa.onStep) pa.onStep(pa.path[pa.stepIndex]);
-        pa.stepIndex += 1;
-        if (pa.stepIndex >= pa.path.length) {
-          var doneCb = pa.onComplete;
-          this.pawnAnim = null;
-          if (doneCb) doneCb();
-        } else {
-          pa.stepElapsed = 0;
-          pa.fromPos = { x: pa.toPos.x, z: pa.toPos.z };
-          pa.toPos = this.computePawnCoords(pa.path[pa.stepIndex], 0, 1);
+        if (st >= 1) {
+          if (CM.SFX && CM.SFX.playPawnHop) CM.SFX.playPawnHop();
+          if (pa.onStep) {
+            try {
+              pa.onStep(pa.path[pa.stepIndex]);
+            } catch (err) {
+              console.error('pawnAnim step error:', err);
+            }
+          }
+          pa.stepIndex += 1;
+          if (pa.stepIndex >= pa.path.length) {
+            var doneCb = pa.onComplete;
+            this.pawnAnim = null;
+            if (doneCb) {
+              try {
+                doneCb();
+              } catch (err) {
+                console.error('pawnAnim complete error:', err);
+              }
+            }
+          } else {
+            pa.stepElapsed = 0;
+            pa.fromPos = { x: pa.toPos.x, z: pa.toPos.z };
+            pa.toPos = this.computePawnCoords(pa.path[pa.stepIndex], 0, 1);
+          }
         }
       }
     }

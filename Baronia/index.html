@@ -86,7 +86,24 @@
       <!-- Right: Room Create / Join & Active Roster -->
       <div class="panel-card glass-panel">
         <h2 class="panel-title font-display">OYUN ODASI</h2>
-        <p class="panel-sub">Online oda kurup davet linki paylaş ya da aynı cihazda botlara karşı oyna.</p>
+        <p class="panel-sub">Online oda kurup davet linki paylaş, kaldığın odaya geri bağlan ya da botlara karşı oyna.</p>
+
+        <!-- Saved / Active Match Quick Reconnect Card -->
+        <div id="resume-match-card" class="resume-card hidden">
+          <div class="resume-card-head">
+            <div class="resume-card-title-row">
+              <span class="resume-live-dot"></span>
+              <strong id="resume-card-title">Devam Eden Oyun</strong>
+              <span id="resume-card-badge" class="pill pill-gold">Tur 1</span>
+            </div>
+            <span id="resume-card-time" class="resume-card-time"></span>
+          </div>
+          <div id="resume-card-meta" class="resume-card-meta"></div>
+          <div class="resume-card-actions">
+            <button type="button" id="btn-resume-active-match" class="btn btn-emerald" style="flex:1;">🔄 Odaya Tekrar Bağlan</button>
+            <button type="button" id="btn-clear-active-match" class="btn btn-ghost btn-sm" title="Kayıtlı oyunu sil">🗑️ Sil</button>
+          </div>
+        </div>
 
         <div id="mode-tabs-wrap" class="mode-tabs">
           <button type="button" class="mode-tab active" data-mode="online">🌐 Online Oda (Multiplayer)</button>
@@ -102,11 +119,26 @@
           </div>
 
           <div class="action-box join-box">
-            <h3>🚀 Var Olan Odaya Bağlan</h3>
-            <p>Arkadaşının paylaştığı 5 haneli oda kodunu aşağıya yaz:</p>
+            <h3>🚀 Odaya Katıl veya Tekrar Bağlan</h3>
+            <p>Bekleyen odaya katılmak ya da <strong>çıkış yaptığın devam eden odaya tekrar bağlanmak</strong> için 5 haneli kodu yaz:</p>
             <div class="join-row">
               <input type="text" id="join-code-input" class="text-input code-input" maxlength="6" placeholder="KOD">
               <button type="button" id="btn-join-room" class="btn btn-blue" style="flex:1;">Odaya Bağlan</button>
+            </div>
+            <button type="button" id="btn-rejoin-live-room" class="btn btn-emerald btn-sm" style="width:100%;margin-top:9px;">🔄 Başlamış Odaya Direkt Tekrar Bağlan</button>
+
+            <div id="recent-rooms-wrap" class="recent-rooms-wrap hidden">
+              <span class="field-label" style="margin-bottom:6px;">Son Odaların (Tek Tıkla Geri Dön)</span>
+              <div id="recent-rooms-list" class="recent-rooms-list"></div>
+            </div>
+
+            <div id="rejoin-seat-picker" class="rejoin-seat-picker hidden">
+              <div class="rejoin-seat-head">
+                <strong id="rejoin-seat-title">🔄 Devam Eden Oda Bulundu</strong>
+                <button type="button" id="btn-cancel-seat-picker" class="btn btn-ghost btn-sm">İptal</button>
+              </div>
+              <p id="rejoin-seat-sub" class="rejoin-seat-sub"></p>
+              <div id="rejoin-seat-list" class="rejoin-seat-list"></div>
             </div>
           </div>
         </div>
@@ -138,6 +170,13 @@
 
         <!-- Local / Bot Setup -->
         <div id="local-setup-view" class="hidden">
+          <div id="local-resume-banner" class="local-resume-banner hidden">
+            <div>
+              <strong style="color:#6ee7b7;font-size:0.88rem;">💾 Kayıtlı Yerel Maçın Var</strong>
+              <div id="local-resume-meta" style="font-size:0.76rem;color:#cbd5e1;margin-top:2px;"></div>
+            </div>
+            <button type="button" id="btn-resume-local-save" class="btn btn-emerald btn-sm">▶️ Devam Et</button>
+          </div>
           <div class="action-box">
             <h3>Oyuncu Kadrosu (2–4 Oyuncu)</h3>
             <p>Kendi karakterin ilk sırada yer alır. İstediğin kadar yapay zeka botu veya yerel oyuncu ekleyebilirsin.</p>

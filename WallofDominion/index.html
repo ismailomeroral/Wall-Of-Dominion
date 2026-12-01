@@ -196,7 +196,7 @@
                     <div class="space-y-4">
                         <div class="text-sm font-bold text-sky-400 uppercase tracking-wider">🔑 2. Arkadaşının Odasına Katıl</div>
                         <p class="text-xs text-slate-300 leading-relaxed">
-                            Arkadaşının kurduğu odanın <b>4 haneli kodunu</b> aşağıya girerek doğrudan onun masasına bağlanabilirsin.
+                            Arkadaşının kurduğu odanın <b>4 haneli kodunu</b> girerek lobiye veya <b>devam eden bir oyuna</b> katılabilirsin. Haritada boş şehir yeri varsa mevcut oyuncuların çoğunluk oyuyla şehir kurabilir, yoksa <b>izleyici</b> olarak maçı canlı takip edebilirsin.
                         </p>
                         <div>
                             <label class="block text-xs text-slate-300 mb-1">4 Haneli Oda Kodu:</label>
@@ -976,7 +976,10 @@
         let peerInstance = null;
         let hostConnections = new Map(); // peerId -> DataConnection (Sadece Host tutar)
         let hostConnectionPlayers = new Map();
-        let clientToHostConn = null;     // DataConnection (Sadece Client tutar)
+        let clientToHostConn = null;     // DataConnection (Sadece Client tutar — Lobi)
+        let clientToLiveConn = null;     // DataConnection (Sadece Client tutar — Devam Eden Oyun)
+        let clientLobbyConnOpened = false;
+        let lateJoinRedirected = false;
         let localBroadcastChannel = null;
         let joinRetryInterval = null;
         let processedMsgIds = new Set();
@@ -1158,12 +1161,15 @@
                 consumedChanceKeys: []
             };
 
-            setNetStatus(`#${code} Odasına Bağlanılıyor...`, 'amber');
+            setNetStatus(`#${code} Odasına Bağlanılıyor (Lobi / Devam Eden Oyun)...`, 'amber');
+            lateJoinRedirected = false;
+            clientLobbyConnOpened = false;
             setupLocalBroadcastChannel(currentRoomCode);
             setupPeerJSClient(currentRoomCode);
             showActiveLobbyScreen();
 
             const sendJoinReq = () => {
+                if (lateJoinRedirected) return;
                 sendPacketToHost({
                     type: 'JOIN_REQUEST',
                     player: {
@@ -1177,15 +1183,21 @@
 
             sendJoinReq();
 
-            // Host'tan senkronizasyon gelene kadar her 800ms'de bir katılma isteğini tekrarla
+            // Host'tan senkronizasyon veya devam eden oyun yönlendirmesi gelene kadar tekrarla
             if (joinRetryInterval) clearInterval(joinRetryInterval);
+            let retryTicks = 0;
             joinRetryInterval = setInterval(() => {
                 const hostPresent = roomState.players.some(p => p.isHost);
-                if (hostPresent || roomState.status === 'PLAYING') {
+                if (hostPresent || roomState.status === 'PLAYING' || roomState.status === 'FULL_GAME' || lateJoinRedirected) {
                     clearInterval(joinRetryInterval);
                     joinRetryInterval = null;
                 } else {
+                    retryTicks++;
                     sendJoinReq();
+                    if (retryTicks % 3 === 0 && peerInstance && peerInstance.open && !peerInstance.destroyed &&
+                        !(clientToHostConn && clientToHostConn.open) && !(clientToLiveConn && clientToLiveConn.open)) {
+                        tryConnectClientToLobbyAndLive(currentRoomCode);
+                    }
                 }
             }, 800);
         }
@@ -1246,41 +1258,95 @@
             }
         }
 
-        function setupPeerJSClient(roomCode) {
-            if (typeof Peer === 'undefined') return;
-            try {
-                if (peerInstance) peerInstance.destroy();
-                peerInstance = new Peer();
+        function tryConnectClientToLobbyAndLive(roomCode) {
+            if (!peerInstance || !peerInstance.open || peerInstance.destroyed || lateJoinRedirected) return;
+            const makeJoinPacket = () => ({
+                type: 'JOIN_REQUEST',
+                player: {
+                    peerId: myPeerId,
+                    name: myName,
+                    color: myColor,
+                    avatar: sanitizeAvatar(myAvatar, 1)
+                }
+            });
 
-                peerInstance.on('open', () => {
+            // 1) Bekleyen Lobi Peer'ına bağlanmayı dene
+            if (!clientToHostConn || !clientToHostConn.open) {
+                try {
                     const hostPeerId = `wod-room-${roomCode.toLowerCase()}`;
                     const conn = peerInstance.connect(hostPeerId, { reliable: true });
                     clientToHostConn = conn;
-
                     conn.on('open', () => {
+                        if (lateJoinRedirected) { conn.close(); return; }
+                        clientLobbyConnOpened = true;
+                        if (clientToLiveConn && clientToLiveConn !== conn) {
+                            try { clientToLiveConn.close(); } catch (e) {}
+                            clientToLiveConn = null;
+                        }
                         setNetStatus(`🌐 Odaya Bağlandı (#${roomCode})`, 'emerald');
-                        sendPacketToHost({
-                            type: 'JOIN_REQUEST',
-                            player: {
-                                peerId: myPeerId,
-                                name: myName,
-                                color: myColor,
-                                avatar: sanitizeAvatar(myAvatar, 1)
-                            }
-                        });
+                        sendPacketToHost(makeJoinPacket());
                     });
-
                     conn.on('data', (data) => {
                         handleIncomingNetworkPacket(data);
                     });
+                    conn.on('error', () => {
+                        if (clientToHostConn === conn) clientToHostConn = null;
+                    });
                     conn.on('close', () => {
-                        if (isLeavingRoom || !currentRoomCode) return;
+                        if (clientToHostConn === conn) clientToHostConn = null;
+                        if (!clientLobbyConnOpened || isLeavingRoom || lateJoinRedirected || !currentRoomCode) return;
                         setNetStatus('Oda bağlantısı kesildi; ana menüye dönülüyor.', 'rose');
                         const cleanUrl = new URL(window.location.href);
                         cleanUrl.search = '';
                         cleanUrl.hash = '';
                         setTimeout(() => window.location.replace(cleanUrl.href), 1000);
                     });
+                } catch (e) {}
+            }
+
+            // 2) Devam Eden Oyun (game.html) Keşif Peer'ına bağlanmayı dene
+            if (!clientLobbyConnOpened && (!clientToLiveConn || !clientToLiveConn.open)) {
+                try {
+                    const livePeerId = `wod-live-${roomCode.toLowerCase()}`;
+                    const liveConn = peerInstance.connect(livePeerId, { reliable: true });
+                    clientToLiveConn = liveConn;
+                    liveConn.on('open', () => {
+                        if (lateJoinRedirected) { liveConn.close(); return; }
+                        setNetStatus(`🎮 Devam Eden Oyun Bulundu (#${roomCode})...`, 'emerald');
+                        try {
+                            liveConn.send({
+                                ...makeJoinPacket(),
+                                msgId: 'm_lj_' + Math.random().toString(36).substring(2, 10) + '_' + Date.now()
+                            });
+                        } catch (e) {}
+                    });
+                    liveConn.on('data', (data) => {
+                        handleIncomingNetworkPacket(data);
+                    });
+                    liveConn.on('error', () => {
+                        if (clientToLiveConn === liveConn) clientToLiveConn = null;
+                    });
+                    liveConn.on('close', () => {
+                        if (clientToLiveConn === liveConn) clientToLiveConn = null;
+                    });
+                } catch (e) {}
+            }
+        }
+
+        function setupPeerJSClient(roomCode) {
+            if (typeof Peer === 'undefined') return;
+            try {
+                if (peerInstance) peerInstance.destroy();
+                clientToHostConn = null;
+                clientToLiveConn = null;
+                peerInstance = new Peer();
+
+                peerInstance.on('open', () => {
+                    tryConnectClientToLobbyAndLive(roomCode);
+                });
+                peerInstance.on('error', (err) => {
+                    if (err && err.type === 'peer-unavailable') return;
+                    console.warn('PeerJS client error:', err);
                 });
             } catch (e) {
                 console.warn('PeerJS client fallback:', e);
@@ -1337,6 +1403,14 @@
                     console.error('Room host packet could not be sent.', error);
                 }
             }
+            if (clientToLiveConn && clientToLiveConn.open) {
+                try {
+                    clientToLiveConn.send(packet);
+                    sent = true;
+                } catch (error) {
+                    console.error('Live game discovery packet could not be sent.', error);
+                }
+            }
             return sent;
         }
 
@@ -1353,6 +1427,20 @@
                 if (packet.type === 'JOIN_REQUEST') {
                     const pInfo = packet.player;
                     if (!pInfo || typeof pInfo.peerId !== 'string') return;
+                    if (roomState.status === 'FULL_GAME') {
+                        const redirectPkt = {
+                            type: 'LATE_JOIN_REDIRECT',
+                            toPeerId: pInfo.peerId,
+                            roomCode: currentRoomCode,
+                            gameSessionId: roomState.gameSessionId || '',
+                            roster: roomState.players
+                        };
+                        if (connection && connection.open) {
+                            try { connection.send(redirectPkt); } catch (e) {}
+                        }
+                        broadcastPacketFromHost(redirectPkt);
+                        return;
+                    }
                     if (connection) hostConnectionPlayers.set(connection.peer, pInfo.peerId);
                     let existing = roomState.players.find(x => x.peerId === pInfo.peerId);
                     if (!existing && roomState.players.length < 6) {
@@ -1589,6 +1677,13 @@
             }
 
             // --- TÜM OYUNCULAR (CLIENT) TARAFINDAN İŞLENEN PAKETLER ---
+            if (packet.type === 'LATE_JOIN_REDIRECT') {
+                if (isHost) return;
+                if (packet.toPeerId && packet.toPeerId !== myPeerId) return;
+                if (packet.roomCode && currentRoomCode && String(packet.roomCode).toUpperCase() !== String(currentRoomCode).toUpperCase()) return;
+                launchLateJoinFullGame(packet);
+                return;
+            }
             if (packet.type === 'ROOM_STATE_SYNC') {
                 setNetStatus(`🌐 Senkronize (#${currentRoomCode})`, 'emerald');
                 applyRoomStateUpdate(packet.state);
@@ -1779,6 +1874,7 @@
                 if (joinRetryInterval) clearInterval(joinRetryInterval);
                 if (localBroadcastChannel) localBroadcastChannel.close();
                 if (clientToHostConn) clientToHostConn.close();
+                if (clientToLiveConn) clientToLiveConn.close();
                 if (peerInstance && !peerInstance.destroyed) peerInstance.destroy();
                 window.location.replace(cleanUrl.href);
             }, 150);
@@ -1805,6 +1901,8 @@
 
         function launchFullGame() {
             if (roomState.status !== 'FULL_GAME') return;
+            isLeavingRoom = true;
+            if (joinRetryInterval) { clearInterval(joinRetryInterval); joinRetryInterval = null; }
             try {
                 sessionStorage.setItem(`wod_online_roster_${currentRoomCode}`, JSON.stringify(roomState.players));
                 sessionStorage.setItem(
@@ -1821,6 +1919,50 @@
             gameUrl.searchParams.set('room', currentRoomCode);
             gameUrl.searchParams.set('peer', myPeerId);
             gameUrl.searchParams.set('host', isHost ? '1' : '0');
+            if (localBroadcastChannel) { try { localBroadcastChannel.close(); } catch (e) {} }
+            if (clientToHostConn) { try { clientToHostConn.close(); } catch (e) {} }
+            if (clientToLiveConn) { try { clientToLiveConn.close(); } catch (e) {} }
+            if (peerInstance && !peerInstance.destroyed) { try { peerInstance.destroy(); } catch (e) {} }
+            window.location.replace(gameUrl.href);
+        }
+
+        function launchLateJoinFullGame(packet) {
+            if (lateJoinRedirected || !currentRoomCode) return;
+            lateJoinRedirected = true;
+            isLeavingRoom = true;
+            if (joinRetryInterval) { clearInterval(joinRetryInterval); joinRetryInterval = null; }
+            setNetStatus(`🎮 Devam Eden Oyuna Aktarılıyor (#${currentRoomCode})...`, 'emerald');
+            try {
+                sessionStorage.setItem(`wod_online_roster_${currentRoomCode}`, JSON.stringify(Array.isArray(packet.roster) ? packet.roster : []));
+                sessionStorage.setItem(
+                    `wod_online_game_session_${currentRoomCode}`,
+                    packet.gameSessionId || ''
+                );
+                sessionStorage.setItem(
+                    `wod_late_join_profile_${currentRoomCode}`,
+                    JSON.stringify({
+                        peerId: myPeerId,
+                        name: myName,
+                        color: myColor,
+                        avatar: sanitizeAvatar(myAvatar, 1)
+                    })
+                );
+            } catch (error) {
+                console.error('Could not hand off late join profile to the full game.', error);
+                setNetStatus('Katılım bilgisi aktarılamadı', 'rose');
+                lateJoinRedirected = false;
+                return;
+            }
+            const gameUrl = new URL('game.html', window.location.href);
+            gameUrl.search = '';
+            gameUrl.searchParams.set('room', currentRoomCode);
+            gameUrl.searchParams.set('peer', myPeerId);
+            gameUrl.searchParams.set('host', '0');
+            gameUrl.searchParams.set('late', '1');
+            if (localBroadcastChannel) { try { localBroadcastChannel.close(); } catch (e) {} }
+            if (clientToHostConn) { try { clientToHostConn.close(); } catch (e) {} }
+            if (clientToLiveConn) { try { clientToLiveConn.close(); } catch (e) {} }
+            if (peerInstance && !peerInstance.destroyed) { try { peerInstance.destroy(); } catch (e) {} }
             window.location.replace(gameUrl.href);
         }
 

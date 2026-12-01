@@ -89,6 +89,7 @@
       moveSeq: 0,
       cardSeq: 0,
       txSeq: 0,
+      stateSeq: 0,
       lastTransactions: [],
       logs: [],
       winnerId: null
@@ -1159,7 +1160,11 @@
       }
       appendLog(state, player.name + ' yeni metroyla ' + BD.TILES[dest].name + ' karesine ulaştı!', 'event');
       resolveLanding(state, player, dest, true);
+      return;
     }
+
+    // Defensive fallback if an unknown card kind ever occurs
+    state.phase = 'POST_ROLL';
   }
 
   function advanceTurnToNextPlayer(state) {
@@ -1193,6 +1198,7 @@
     state.canRollAgain = false;
     state.pendingTadilat = null;
     state.pendingDebt = null;
+    state.pendingHub = null;
     state.lastMove = null;
     state.lastEventCard = null;
 
@@ -1296,6 +1302,14 @@
       return { state: state, error: 'Oyun sona erdi.' };
     }
 
+    var res = dispatchActionCore(state, playerId, action);
+    if (res && !res.error && res.state) {
+      res.state.stateSeq = (res.state.stateSeq || 0) + 1;
+    }
+    return res;
+  }
+
+  function dispatchActionCore(state, playerId, action) {
     var type = action.type;
 
     // Auction bidding actions route to the active bidder (not necessarily turnIndex)
@@ -2144,14 +2158,14 @@
     return { state: state, error: 'Bilinmeyen işlem: ' + type };
   }
 
-  function chooseBotAction(state) {
+  function chooseBotAction(state, allowHuman) {
     if (!state || state.phase === 'GAME_OVER') return null;
 
     var phase = state.phase;
 
     if (phase === 'AUCTION' && state.auction) {
       var bidder = getActiveDecisionPlayer(state);
-      if (!bidder || !bidder.isBot) return null;
+      if (!bidder || (!bidder.isBot && !allowHuman)) return null;
       var auc = state.auction;
       var minReq = auc.currentBid > 0 ? auc.currentBid + auc.minIncrement : auc.startingBid;
       var tile = BD.TILES[auc.tileIndex];
@@ -2165,7 +2179,7 @@
     }
 
     var player = getCurrentPlayer(state);
-    if (!player || !player.isBot) return null;
+    if (!player || (!player.isBot && !allowHuman)) return null;
     var totalFunds = getPlayerTotalFunds(player);
 
     if (phase === 'INSPECTION_CHOICE') {

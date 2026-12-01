@@ -20,7 +20,7 @@
           <img src="assets/icon.svg" alt="BARONIA" width="28" height="28">
           <h1 class="topbar-title font-display">BARONIA</h1>
           <span class="pill" style="font-size:0.68rem;">İstanbul</span>
-          <span id="room-badge" class="pill pill-gold">Oda: -</span>
+          <span id="room-badge" class="pill pill-gold room-badge-clickable" title="Tıkla: Oda kodunu ve geri bağlanma linkini kopyala">Oda: -</span>
           <span id="net-status-pill" class="pill pill-blue">Hazırlanıyor</span>
           <span id="turn-counter-pill" class="pill">Tur 1</span>
         </div>
@@ -35,16 +35,29 @@
             <button type="button" id="cam-follow" class="cam-btn active" title="Piyonu Takip Et">🎥 Takip</button>
           </div>
 
+          <button type="button" id="btn-sync-reconnect" class="btn btn-ghost btn-sm hidden" title="Bağlantıyı yenile veya oyun durumunu senkronize et">🔄 Senkronize</button>
           <button type="button" id="btn-toggle-sfx" class="btn btn-ghost btn-sm" title="Ses Efektleri">🔊 Ses</button>
           <button type="button" id="btn-open-bank" class="btn btn-emerald btn-sm">🏦 Banka</button>
           <button type="button" id="btn-open-props" class="btn btn-blue btn-sm">🏢 Mülklerim</button>
           <button type="button" id="btn-open-rules" class="btn btn-ghost btn-sm">📊 Tablo</button>
-          <a href="index.html" class="btn btn-ghost btn-sm">← Lobi</a>
+          <button type="button" id="btn-exit-lobby" class="btn btn-ghost btn-sm">← Lobi</button>
         </div>
       </header>
 
       <!-- Fixed-Width Top Player Cards -->
       <section id="players-hud" class="players-hud hud-interactive" aria-label="Oyuncu Kartları"></section>
+
+      <!-- Live Disconnection / Reconnect Recovery Banner -->
+      <div id="reconnect-banner" class="reconnect-banner glass-panel hud-interactive hidden" role="status">
+        <div class="reconnect-banner-text">
+          <span class="reconnect-pulse-dot"></span>
+          <span id="reconnect-banner-msg">Bağlantı kesildi — Odaya tekrar bağlanılıyor...</span>
+        </div>
+        <div class="reconnect-banner-actions">
+          <button type="button" id="btn-banner-reconnect" class="btn btn-primary btn-sm">🔄 Şimdi Bağlan</button>
+          <button type="button" id="btn-banner-lobby" class="btn btn-ghost btn-sm">← Lobiye Dön</button>
+        </div>
+      </div>
     </div>
 
     <div class="hud-bottom-row">

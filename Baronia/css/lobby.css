@@ -429,3 +429,179 @@
   color: var(--text-muted);
   line-height: 1.45;
 }
+
+/* Reconnect / Resume Active Match Card */
+.resume-card {
+  background: linear-gradient(145deg, rgba(6, 78, 59, 0.45) 0%, rgba(15, 23, 42, 0.92) 78%);
+  border: 1.5px solid rgba(52, 211, 153, 0.58);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
+}
+
+.resume-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.resume-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.94rem;
+  color: #ecfdf5;
+}
+
+.resume-live-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.85);
+  flex-shrink: 0;
+}
+
+.resume-card-time {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.resume-card-meta {
+  margin: 7px 0 12px;
+  font-size: 0.79rem;
+  color: var(--text-soft);
+  line-height: 1.45;
+}
+
+.resume-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.recent-rooms-wrap {
+  margin-top: 13px;
+  padding-top: 11px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.25);
+}
+
+.recent-rooms-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.recent-room-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid var(--border-sky);
+  border-radius: 10px;
+  padding: 4px 6px 4px 10px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #bae6fd;
+}
+
+.recent-room-chip-btn {
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 2px 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.recent-room-chip-btn:hover {
+  color: #fde68a;
+}
+
+.recent-room-del-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: none;
+  border-radius: 6px;
+  color: var(--text-muted);
+  width: 20px;
+  height: 20px;
+  cursor: pointer;
+  font-size: 0.72rem;
+  line-height: 1;
+}
+
+.recent-room-del-btn:hover {
+  background: rgba(244, 63, 94, 0.28);
+  color: #fecdd3;
+}
+
+.rejoin-seat-picker {
+  margin-top: 13px;
+  padding: 12px 13px;
+  border-radius: 13px;
+  background: rgba(7, 11, 20, 0.88);
+  border: 1.5px solid var(--border-gold-strong);
+}
+
+.rejoin-seat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--gold-light);
+  font-size: 0.9rem;
+}
+
+.rejoin-seat-sub {
+  margin: 5px 0 10px !important;
+  font-size: 0.78rem !important;
+  color: var(--text-soft) !important;
+}
+
+.rejoin-seat-list {
+  display: grid;
+  gap: 8px;
+}
+
+.rejoin-seat-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid var(--border-gold);
+  color: var(--text-main);
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.rejoin-seat-btn:hover {
+  transform: translateY(-1px);
+  border-color: var(--gold-main);
+}
+
+.local-resume-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: rgba(6, 78, 59, 0.35);
+  border: 1px solid rgba(52, 211, 153, 0.5);
+  border-radius: 13px;
+  padding: 11px 14px;
+  margin-bottom: 12px;
+}
+

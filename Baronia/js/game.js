@@ -5,16 +5,22 @@
   var BD = global.CM.BoardData;
   var Engine = global.CM.Engine;
   var Network = global.CM.Network;
+  var Storage = global.CM.Storage || (Network && Network.Storage);
   var Board3D = global.CM.Board3D;
   var SFX = global.CM.SFX;
 
   var STORAGE_SESSION_KEY = 'cakmamono_session';
+  var STORAGE_PROFILE_KEY = 'cakmamono_profile_v1';
 
   var els = {
     board3dRoot: document.getElementById('board-3d-root'),
     roomBadge: document.getElementById('room-badge'),
     netStatusPill: document.getElementById('net-status-pill'),
     playersHud: document.getElementById('players-hud'),
+    reconnectBanner: document.getElementById('reconnect-banner'),
+    reconnectBannerMsg: document.getElementById('reconnect-banner-msg'),
+    btnBannerReconnect: document.getElementById('btn-banner-reconnect'),
+    btnBannerLobby: document.getElementById('btn-banner-lobby'),
     centerTurnCaption: document.getElementById('center-turn-caption'),
     centerActionRow: document.getElementById('center-action-row'),
     centerStatusBox: document.getElementById('center-status-box'),
@@ -31,10 +37,12 @@
     modalBackdrop: document.getElementById('modal-backdrop'),
     modalCard: document.getElementById('modal-card'),
     toastStack: document.getElementById('toast-stack'),
+    btnSyncReconnect: document.getElementById('btn-sync-reconnect'),
     btnToggleSfx: document.getElementById('btn-toggle-sfx'),
     btnOpenBank: document.getElementById('btn-open-bank'),
     btnOpenProps: document.getElementById('btn-open-props'),
     btnOpenRules: document.getElementById('btn-open-rules'),
+    btnExitLobby: document.getElementById('btn-exit-lobby'),
     camZoomIn: document.getElementById('cam-zoom-in'),
     camZoomOut: document.getElementById('cam-zoom-out'),
     camRotLeft: document.getElementById('cam-rot-left'),
@@ -48,10 +56,21 @@
     state: null,
     board3d: null,
     isAnimating: false,
+    animGen: 0,
+    animTimers: [],
+    animWatchdog: null,
+    animState: null, // { type, turnNumber, isInteractive, isObserver, startedAt }
+    activeEventCardModal: false,
+    pendingNextState: null,
     lastAnimatedMoveSeq: 0,
-    lastAnimatedTxId: null,
+    lastAnimatedTxSeq: 0,
     lastAnimatedCardSeq: 0,
-    manualModal: null, // 'bank' | 'props' | 'rules' | { type: 'tile', tileIndex }
+    actionInFlight: false,
+    actionTimeoutTimer: null,
+    isDisconnected: false,
+    disconnectReason: '',
+    seatRequiredInfo: null,
+    manualModal: null, // 'bank' | 'props' | 'rules' | 'exit' | { type: 'tile', tileIndex }
     bankScreen: 'home',
     bankTransferAmount: 250,
     netHost: null,
@@ -131,6 +150,22 @@
     }, 2200);
   }
 
+  function loadSavedProfile() {
+    try {
+      var raw = localStorage.getItem(STORAGE_PROFILE_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        return {
+          playerId: parsed.playerId || '',
+          name: parsed.name || 'Patron'
+        };
+      }
+    } catch (e) {
+      // ignore
+    }
+    return { playerId: '', name: 'Patron' };
+  }
+
   function loadSession() {
     var params = new URLSearchParams(global.location.search);
     var saved = null;
@@ -141,26 +176,138 @@
       saved = null;
     }
 
+    var profile = loadSavedProfile();
     var roomParam = params.get('room');
     var roleParam = params.get('role');
     var pidParam = params.get('pid');
     var modeParam = params.get('mode');
+    var isFresh = params.get('fresh') === '1';
+    var isResume = params.get('resume') === '1';
+    var normRoom = roomParam && Storage ? Storage.normalizeRoomCode(roomParam) : roomParam;
 
-    if (saved && (!roomParam || saved.roomCode === roomParam)) {
+    if (isFresh && saved && (!normRoom || (Storage ? Storage.normalizeRoomCode(saved.roomCode) : saved.roomCode) === normRoom)) {
+      saved._isFresh = true;
       return saved;
     }
 
-    if (roomParam && roleParam === 'guest' && pidParam) {
-      return {
-        roomCode: roomParam,
-        mode: modeParam || 'online',
-        isHost: false,
-        selfPlayerId: pidParam,
-        players: []
-      };
+    if (normRoom && Storage && (isResume || roleParam === 'host' || modeParam === 'local')) {
+      var savedDump = Storage.loadGameState(normRoom);
+      if (savedDump && savedDump.session) {
+        var restoredSession = Object.assign({}, savedDump.session);
+        if (roleParam) restoredSession.isHost = roleParam === 'host';
+        if (pidParam) restoredSession.selfPlayerId = pidParam;
+        restoredSession._isFresh = false;
+        return restoredSession;
+      }
+    }
+
+    if (saved && (!normRoom || (Storage ? Storage.normalizeRoomCode(saved.roomCode) : saved.roomCode) === normRoom)) {
+      if (pidParam) saved.selfPlayerId = pidParam;
+      saved._isFresh = isFresh;
+      return saved;
+    }
+
+    if (normRoom) {
+      var effectiveRole = roleParam || (modeParam === 'local' ? 'host' : 'guest');
+      var activeMatch = Storage ? Storage.loadActiveMatch() : null;
+      if (activeMatch && activeMatch.roomCode === normRoom) {
+        return {
+          roomCode: normRoom,
+          mode: modeParam || activeMatch.mode || 'online',
+          isHost: effectiveRole === 'host',
+          selfPlayerId: pidParam || activeMatch.selfPlayerId || profile.playerId || 'p-' + Math.random().toString(36).slice(2, 9),
+          selfPlayerName: activeMatch.selfPlayerName || profile.name,
+          players: activeMatch.players || [],
+          _isFresh: false
+        };
+      }
+      if (effectiveRole === 'guest') {
+        return {
+          roomCode: normRoom,
+          mode: modeParam || 'online',
+          isHost: false,
+          selfPlayerId: pidParam || profile.playerId || 'p-' + Math.random().toString(36).slice(2, 9),
+          selfPlayerName: profile.name,
+          players: [],
+          _isFresh: false
+        };
+      }
+    }
+
+    // Last resort: if user opened game.html directly without params, check saved unfinished match
+    if (!normRoom && Storage) {
+      var lastActive = Storage.loadActiveMatch();
+      if (lastActive && lastActive.roomCode) {
+        if (lastActive.isHost || lastActive.mode === 'local') {
+          var dump = Storage.loadGameState(lastActive.roomCode);
+          if (dump && dump.session && dump.state && dump.state.phase !== 'GAME_OVER') {
+            return Object.assign({}, dump.session, { _isFresh: false });
+          }
+        } else if (lastActive.mode === 'online') {
+          return {
+            roomCode: lastActive.roomCode,
+            mode: 'online',
+            isHost: false,
+            selfPlayerId: lastActive.selfPlayerId || profile.playerId,
+            selfPlayerName: lastActive.selfPlayerName || profile.name,
+            players: lastActive.players || [],
+            _isFresh: false
+          };
+        }
+      }
     }
 
     return null;
+  }
+
+  function persistSessionAndState(stateObj) {
+    if (!runtime.session || !Storage) return;
+    var st = stateObj || runtime.state;
+    var roomCode = Storage.normalizeRoomCode(runtime.session.roomCode);
+    if (!roomCode) return;
+
+    try {
+      sessionStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify({
+        roomCode: roomCode,
+        mode: runtime.session.mode,
+        isHost: Boolean(runtime.session.isHost),
+        selfPlayerId: runtime.session.selfPlayerId,
+        selfPlayerName: runtime.session.selfPlayerName || '',
+        players: st && st.players ? st.players : runtime.session.players || []
+      }));
+    } catch (e) {
+      // ignore
+    }
+
+    if (st && st.phase === 'GAME_OVER') {
+      Storage.clearActiveMatch(roomCode);
+      return;
+    }
+
+    var savedStateOk = false;
+    if (st && (runtime.session.isHost || runtime.session.mode === 'local')) {
+      savedStateOk = Storage.saveGameState(roomCode, {
+        roomCode: roomCode,
+        mode: runtime.session.mode,
+        isHost: Boolean(runtime.session.isHost),
+        selfPlayerId: runtime.session.selfPlayerId,
+        selfPlayerName: runtime.session.selfPlayerName || '',
+        players: st.players
+      }, st);
+    }
+
+    var selfPlayer = st ? Engine.getPlayerById(st, runtime.session.selfPlayerId) : null;
+    Storage.saveActiveMatch({
+      roomCode: roomCode,
+      mode: runtime.session.mode,
+      isHost: Boolean(runtime.session.isHost),
+      selfPlayerId: runtime.session.selfPlayerId,
+      selfPlayerName: (selfPlayer && selfPlayer.name) || runtime.session.selfPlayerName || loadSavedProfile().name,
+      players: (st && st.players) || runtime.session.players || [],
+      turnNumber: (st && st.turnNumber) || 1,
+      phase: (st && st.phase) || 'PRE_ROLL',
+      hasSavedState: savedStateOk
+    });
   }
 
   function init3DBoardIfNeeded() {
@@ -173,12 +320,25 @@
     }
   }
 
-  function canLocalUserControlCurrentTurn() {
-    if (!runtime.state || runtime.isAnimating) return false;
-    var active = Engine.getActiveDecisionPlayer(runtime.state);
+  function isLocalUserActiveInState(st) {
+    if (!st || !runtime.session || st.phase === 'GAME_OVER') return false;
+    var active = Engine.getActiveDecisionPlayer(st);
     if (!active || active.isBot || active.bankrupt) return false;
     if (runtime.session.mode === 'local') return true;
     return active.id === runtime.session.selfPlayerId;
+  }
+
+  function canLocalUserControlCurrentTurn() {
+    if (!runtime.state || runtime.isAnimating || runtime.activeEventCardModal) return false;
+    return isLocalUserActiveInState(runtime.state);
+  }
+
+  function clearActionInFlight() {
+    runtime.actionInFlight = false;
+    if (runtime.actionTimeoutTimer) {
+      clearTimeout(runtime.actionTimeoutTimer);
+      runtime.actionTimeoutTimer = null;
+    }
   }
 
   function getActingPlayerIdForMenu() {
@@ -191,19 +351,41 @@
   }
 
   function sendPlayerAction(action) {
-    if (!runtime.state || runtime.isAnimating) return;
+    if (!runtime.state || runtime.isAnimating || runtime.actionInFlight) return;
     var active = Engine.getActiveDecisionPlayer(runtime.state);
     if (!active) return;
 
     if (runtime.session.mode === 'online' && !runtime.session.isHost) {
-      if (runtime.netGuest) {
-        var sent = runtime.netGuest.sendAction(action);
-        if (!sent) showToast('Bağlantı henüz hazır değil.', 'error');
+      if (!runtime.netGuest || !runtime.netGuest.connected) {
+        showToast('Bağlantı kesik — odaya yeniden bağlanılıyor...', 'error');
+        if (runtime.netGuest) runtime.netGuest.manualReconnect();
+        return;
       }
+      runtime.actionInFlight = true;
+      renderCommandDock();
+      var sent = runtime.netGuest.sendAction(action);
+      if (!sent) {
+        clearActionInFlight();
+        showToast('Bağlantı henüz hazır değil, yeniden deneniyor...', 'error');
+        renderCommandDock();
+        return;
+      }
+      if (runtime.actionTimeoutTimer) clearTimeout(runtime.actionTimeoutTimer);
+      runtime.actionTimeoutTimer = setTimeout(function () {
+        runtime.actionTimeoutTimer = null;
+        if (!runtime.actionInFlight) return;
+        runtime.actionInFlight = false;
+        showToast('Sunucu yanıtı gecikti, oyun durumu senkronize ediliyor...', 'error');
+        if (runtime.netGuest) {
+          runtime.netGuest.requestSync();
+        }
+        renderCommandDock();
+      }, 2800);
       return;
     }
 
-    applyAuthoritativeAction(active.id, action);
+    var actorId = runtime.session.mode === 'local' ? active.id : runtime.session.selfPlayerId;
+    applyAuthoritativeAction(actorId, action);
   }
 
   function applyAuthoritativeAction(playerId, action) {
@@ -211,13 +393,16 @@
     if (res.error) {
       if (playerId === runtime.session.selfPlayerId || runtime.session.mode === 'local') {
         showToast(res.error, 'error');
+      } else if (runtime.netHost) {
+        runtime.netHost.sendErrorTo(playerId, res.error, runtime.state);
       }
       return;
     }
 
     runtime.state = res.state;
+    persistSessionAndState(runtime.state);
     if (runtime.netHost) {
-      runtime.netHost.broadcastState(runtime.state);
+      runtime.netHost.broadcastState(runtime.state, false);
     }
     handleIncomingState(runtime.state);
   }
@@ -278,7 +463,105 @@
     }
   }
 
-  function showIncomeReceiptOverlay(tx, onDone) {
+  function getTxSeq(tx) {
+    if (!tx || !tx.id) return 0;
+    var m = String(tx.id).match(/(\d+)$/);
+    return m ? Number(m[1]) : 0;
+  }
+
+  function scheduleAnimTimer(fn, ms, gen) {
+    var tid = setTimeout(function () {
+      var idx = runtime.animTimers.indexOf(tid);
+      if (idx !== -1) runtime.animTimers.splice(idx, 1);
+      if (gen !== runtime.animGen) return;
+      fn();
+    }, ms);
+    runtime.animTimers.push(tid);
+    return tid;
+  }
+
+  function clearAllAnimTimers() {
+    while (runtime.animTimers.length > 0) {
+      clearTimeout(runtime.animTimers.pop());
+    }
+    if (runtime.animWatchdog) {
+      clearTimeout(runtime.animWatchdog);
+      runtime.animWatchdog = null;
+    }
+  }
+
+  function cancelActiveAnimations() {
+    runtime.animGen += 1;
+    clearAllAnimTimers();
+    if (runtime.board3d && runtime.board3d.cancelActiveAnimations) {
+      runtime.board3d.cancelActiveAnimations();
+    }
+    if (els.die1) els.die1.classList.remove('rolling');
+    if (els.posBackdrop) {
+      els.posBackdrop.classList.add('hidden');
+      els.posBackdrop.innerHTML = '';
+    }
+    if (els.incomeBackdrop) {
+      els.incomeBackdrop.classList.add('hidden');
+      els.incomeBackdrop.innerHTML = '';
+      els.incomeBackdrop.onclick = null;
+    }
+    if (runtime.activeEventCardModal) {
+      runtime.activeEventCardModal = false;
+      closeModal();
+    }
+    runtime.isAnimating = false;
+    runtime.animState = null;
+  }
+
+  function armNonInteractiveWatchdog(gen, maxMs) {
+    if (runtime.animWatchdog) {
+      clearTimeout(runtime.animWatchdog);
+      runtime.animWatchdog = null;
+    }
+    runtime.animWatchdog = setTimeout(function () {
+      runtime.animWatchdog = null;
+      if (gen !== runtime.animGen || !runtime.isAnimating) return;
+      if (runtime.animState && runtime.animState.isInteractive) return;
+      cancelActiveAnimations();
+      var queued = runtime.pendingNextState;
+      runtime.pendingNextState = null;
+      if (queued) {
+        handleIncomingState(queued, { fromQueue: true });
+      } else if (runtime.state) {
+        if (runtime.board3d) runtime.board3d.syncState(runtime.state, false);
+        renderAll();
+        scheduleBotIfNeeded();
+      }
+    }, maxMs || 9000);
+  }
+
+  function finishAnimationCycle(gen) {
+    if (gen !== runtime.animGen) return;
+    clearAllAnimTimers();
+    runtime.activeEventCardModal = false;
+    runtime.isAnimating = false;
+    runtime.animState = null;
+
+    if (runtime.pendingNextState) {
+      var nextSt = runtime.pendingNextState;
+      runtime.pendingNextState = null;
+      handleIncomingState(nextSt, { fromQueue: true });
+      return;
+    }
+
+    if (runtime.state) {
+      if (runtime.board3d) runtime.board3d.syncState(runtime.state, false);
+      if (runtime.state.phase === 'DRAW_EVENT_CARD' && runtime.board3d) {
+        runtime.board3d.focusEventDeck();
+      }
+      renderAll();
+      scheduleBotIfNeeded();
+    }
+  }
+
+  function showIncomeReceiptOverlay(tx, gen, onDone) {
+    if (gen !== runtime.animGen) return;
     var receiver = Engine.getPlayerById(runtime.state, tx.receiverId);
     if (!receiver || !els.incomeBackdrop) {
       if (onDone) onDone();
@@ -341,18 +624,20 @@
 
     var closed = false;
     function finish() {
-      if (closed) return;
+      if (closed || gen !== runtime.animGen) return;
       closed = true;
       els.incomeBackdrop.classList.add('hidden');
       els.incomeBackdrop.innerHTML = '';
+      els.incomeBackdrop.onclick = null;
       if (onDone) onDone();
     }
 
     els.incomeBackdrop.onclick = finish;
-    setTimeout(finish, 1850);
+    scheduleAnimTimer(finish, 1850, gen);
   }
 
-  function showPosPaymentOverlay(tx, onDone) {
+  function showPosPaymentOverlay(tx, gen, onDone) {
+    if (gen !== runtime.animGen) return;
     var payer = Engine.getPlayerById(runtime.state, tx.payerId);
     var receiver =
       tx.receiverId === 'bank'
@@ -470,7 +755,7 @@
     var completed = false;
 
     function completePayment() {
-      if (completed) return;
+      if (completed || gen !== runtime.animGen) return;
       completed = true;
       nfcZone.classList.remove('nfc-hover');
       terminalBox.classList.add('approved');
@@ -484,23 +769,23 @@
         flashPlayerDelta(tx.receiverId, tx.amount, true);
       }
 
-      setTimeout(function () {
+      scheduleAnimTimer(function () {
         els.posBackdrop.classList.add('hidden');
         els.posBackdrop.innerHTML = '';
         if (onDone) onDone();
-      }, 950);
+      }, 900, gen);
     }
 
     if (!isLocalHumanPayer) {
-      setTimeout(function () {
+      scheduleAnimTimer(function () {
         var nfcRect = nfcZone.getBoundingClientRect();
         var cardRect = cardEl.getBoundingClientRect();
         var dx = nfcRect.left + nfcRect.width / 2 - (cardRect.left + cardRect.width / 2);
         var dy = nfcRect.top + nfcRect.height / 2 - (cardRect.top + cardRect.height / 2);
         cardEl.style.transform = 'translate(' + dx + 'px, ' + dy + 'px) scale(0.84) rotate(-4deg)';
         nfcZone.classList.add('nfc-hover');
-        setTimeout(completePayment, 460);
-      }, 420);
+        scheduleAnimTimer(completePayment, 440, gen);
+      }, 380, gen);
       return;
     }
 
@@ -560,7 +845,8 @@
     }
   }
 
-  function showCashPaymentOverlay(tx, onDone) {
+  function showCashPaymentOverlay(tx, gen, onDone) {
+    if (gen !== runtime.animGen) return;
     var payer = Engine.getPlayerById(runtime.state, tx.payerId);
     var receiver =
       tx.receiverId === 'bank'
@@ -651,7 +937,7 @@
     var completed = false;
 
     function completeCashPayment() {
-      if (completed) return;
+      if (completed || gen !== runtime.animGen) return;
       completed = true;
       dropZone.classList.remove('nfc-hover');
       trayBox.classList.add('approved');
@@ -665,23 +951,23 @@
         flashPlayerDelta(tx.receiverId, tx.amount, true);
       }
 
-      setTimeout(function () {
+      scheduleAnimTimer(function () {
         els.posBackdrop.classList.add('hidden');
         els.posBackdrop.innerHTML = '';
         if (onDone) onDone();
-      }, 900);
+      }, 880, gen);
     }
 
     if (!isLocalHumanPayer) {
-      setTimeout(function () {
+      scheduleAnimTimer(function () {
         var r1 = dropZone.getBoundingClientRect();
         var r2 = stackEl.getBoundingClientRect();
         var dx = r1.left + r1.width / 2 - (r2.left + r2.width / 2);
         var dy = r1.top + r1.height / 2 - (r2.top + r2.height / 2);
         stackEl.style.transform = 'translate(' + dx + 'px, ' + dy + 'px) scale(0.84) rotate(3deg)';
         dropZone.classList.add('nfc-hover');
-        setTimeout(completeCashPayment, 450);
-      }, 400);
+        scheduleAnimTimer(completeCashPayment, 430, gen);
+      }, 380, gen);
       return;
     }
 
@@ -741,7 +1027,8 @@
     }
   }
 
-  function playTransactionsQueue(transactions, onDone) {
+  function playTransactionsQueue(transactions, gen, onDone) {
+    if (gen !== runtime.animGen) return;
     var list = (transactions || []).slice();
     if (list.length === 0) {
       if (onDone) onDone();
@@ -750,57 +1037,170 @@
 
     var idx = 0;
     function nextTx() {
+      if (gen !== runtime.animGen) return;
       if (idx >= list.length) {
         if (onDone) onDone();
         return;
       }
       var tx = list[idx++];
-      if (runtime.lastAnimatedTxId === tx.id) {
+      var txSeq = getTxSeq(tx);
+      if (txSeq > 0 && txSeq <= runtime.lastAnimatedTxSeq) {
         nextTx();
         return;
       }
-      runtime.lastAnimatedTxId = tx.id;
+      if (txSeq > runtime.lastAnimatedTxSeq) {
+        runtime.lastAnimatedTxSeq = txSeq;
+      }
+
+      var payer = tx.payerId ? Engine.getPlayerById(runtime.state, tx.payerId) : null;
+      var isInteractivePayment = Boolean(
+        tx.kind === 'payment' &&
+          payer &&
+          !payer.isBot &&
+          (runtime.session.mode === 'local' || payer.id === runtime.session.selfPlayerId)
+      );
+
+      runtime.animState = {
+        type: 'tx',
+        turnNumber: runtime.state ? runtime.state.turnNumber : 0,
+        isInteractive: isInteractivePayment,
+        isObserver: !isInteractivePayment,
+        startedAt: Date.now()
+      };
+
+      if (!isInteractivePayment) {
+        armNonInteractiveWatchdog(gen, 7500);
+      } else if (runtime.animWatchdog) {
+        clearTimeout(runtime.animWatchdog);
+        runtime.animWatchdog = null;
+      }
 
       if (tx.kind === 'payment') {
         if (tx.split && tx.split.fromCash > 0 && tx.split.fromBank === 0) {
-          showCashPaymentOverlay(tx, nextTx);
+          showCashPaymentOverlay(tx, gen, nextTx);
         } else {
-          showPosPaymentOverlay(tx, nextTx);
+          showPosPaymentOverlay(tx, gen, nextTx);
         }
       } else {
-        showIncomeReceiptOverlay(tx, nextTx);
+        showIncomeReceiptOverlay(tx, gen, nextTx);
       }
     }
     nextTx();
   }
 
-  function handleIncomingState(newState) {
+  function handleIncomingState(newState, options) {
+    var opts = options || {};
+    if (!newState) return;
+
+    // Ignore strictly older out-of-order network states unless this is an explicit full sync
+    if (
+      !opts.fullSync &&
+      runtime.state &&
+      newState.stateSeq &&
+      runtime.state.stateSeq &&
+      newState.stateSeq < runtime.state.stateSeq
+    ) {
+      return;
+    }
+
+    clearActionInFlight();
+    runtime.seatRequiredInfo = null;
+    persistSessionAndState(newState);
+
+    var isInitialHydration = Boolean(opts.fullSync || !runtime.state);
+    if (isInitialHydration) {
+      cancelActiveAnimations();
+      runtime.pendingNextState = null;
+      runtime.state = newState;
+      runtime.lastAnimatedMoveSeq = newState.moveSeq || 0;
+      runtime.lastAnimatedCardSeq = newState.cardSeq || 0;
+      runtime.lastAnimatedTxSeq = newState.txSeq || 0;
+      if (runtime.board3d) runtime.board3d.syncState(newState, false);
+      if (newState.phase === 'DRAW_EVENT_CARD' && runtime.board3d) {
+        runtime.board3d.focusEventDeck();
+      }
+      renderAll();
+      scheduleBotIfNeeded();
+      return;
+    }
+
+    // If an animation is currently active, NEVER stomp its DOM or call closeModal()!
+    // Supersede stale non-interactive/observer animations immediately if turn moved on or became ours;
+    // otherwise queue the latest state to run the instant the active animation completes.
+    if (runtime.isAnimating) {
+      var isLocalTurnIncoming = isLocalUserActiveInState(newState);
+      var animTurn = runtime.animState ? runtime.animState.turnNumber : 0;
+      var turnAdvanced = newState.turnNumber > animTurn;
+      var isInteractiveSelf = Boolean(runtime.animState && runtime.animState.isInteractive);
+      var isObserverEvent = Boolean(
+        runtime.animState && runtime.animState.type === 'event' && runtime.animState.isObserver
+      );
+
+      if ((!isInteractiveSelf || isObserverEvent) && (isLocalTurnIncoming || turnAdvanced || newState.phase === 'GAME_OVER')) {
+        cancelActiveAnimations();
+        runtime.pendingNextState = null;
+      } else {
+        runtime.pendingNextState = newState;
+        runtime.state = newState;
+        renderTopHUD();
+        renderLogs();
+        return;
+      }
+    }
+
     runtime.state = newState;
 
     var move = newState.lastMove;
-    var hasNewMove = Boolean(move && move.moveSeq && move.moveSeq !== runtime.lastAnimatedMoveSeq && move.path && move.path.length > 0);
-    var hasNewEventCard = Boolean(newState.lastEventCard && newState.lastEventCard.cardSeq !== runtime.lastAnimatedCardSeq);
+    var hasNewMove = Boolean(
+      move && move.moveSeq && move.moveSeq > runtime.lastAnimatedMoveSeq && move.path && move.path.length > 0
+    );
+    var hasNewEventCard = Boolean(
+      newState.lastEventCard && newState.lastEventCard.cardSeq > runtime.lastAnimatedCardSeq
+    );
     var txs = (newState.lastTransactions || []).filter(function (tx) {
-      return tx.id !== runtime.lastAnimatedTxId;
+      var seq = getTxSeq(tx);
+      return seq === 0 || seq > runtime.lastAnimatedTxSeq;
     });
 
-    // Always wait for Event Card confirmation BEFORE animating its resulting move/transactions!
+    // Always show Event Card reveal BEFORE animating its resulting move/transactions
     if (hasNewEventCard) {
       runtime.lastAnimatedCardSeq = newState.lastEventCard.cardSeq;
+      var cardGen = ++runtime.animGen;
+      var cardPlayer = Engine.getPlayerById(newState, newState.lastEventCard.playerId);
+      var isObserverCard = Boolean(
+        runtime.session && runtime.session.mode === 'online' && newState.lastEventCard.playerId !== runtime.session.selfPlayerId
+      );
+      var autoDismissCard = Boolean((cardPlayer && cardPlayer.isBot) || isObserverCard);
+
       runtime.isAnimating = true;
+      runtime.animState = {
+        type: 'event',
+        turnNumber: newState.turnNumber,
+        isInteractive: !autoDismissCard,
+        isObserver: isObserverCard,
+        startedAt: Date.now()
+      };
+      if (autoDismissCard) {
+        armNonInteractiveWatchdog(cardGen, 8500);
+      }
+
+      renderTopHUD();
       renderCommandDock();
-      showEventCardRevealModal(newState.lastEventCard, function () {
+      renderLogs();
+
+      showEventCardRevealModal(newState.lastEventCard, cardGen, function () {
+        if (cardGen !== runtime.animGen) return;
         if (hasNewMove) {
           runtime.lastAnimatedMoveSeq = move.moveSeq;
-          animateMoveSequence(newState, move, txs);
-        } else {
+          animateMoveSequence(newState, move, txs, cardGen);
+        } else if (txs.length > 0) {
           if (runtime.board3d) runtime.board3d.syncState(newState, false);
           renderTopHUD();
-          playTransactionsQueue(txs, function () {
-            runtime.isAnimating = false;
-            renderAll();
-            scheduleBotIfNeeded();
+          playTransactionsQueue(txs, cardGen, function () {
+            finishAnimationCycle(cardGen);
           });
+        } else {
+          finishAnimationCycle(cardGen);
         }
       });
       return;
@@ -808,19 +1208,28 @@
 
     if (hasNewMove) {
       runtime.lastAnimatedMoveSeq = move.moveSeq;
-      animateMoveSequence(newState, move, txs);
+      var moveGen = ++runtime.animGen;
+      animateMoveSequence(newState, move, txs, moveGen);
       return;
     }
 
     if (txs.length > 0) {
+      var txGen = ++runtime.animGen;
       runtime.isAnimating = true;
+      runtime.animState = {
+        type: 'tx',
+        turnNumber: newState.turnNumber,
+        isInteractive: false,
+        isObserver: false,
+        startedAt: Date.now()
+      };
+      if (!runtime.manualModal) closeModal();
       if (runtime.board3d) runtime.board3d.syncState(newState, false);
       renderTopHUD();
       renderCommandDock();
-      playTransactionsQueue(txs, function () {
-        runtime.isAnimating = false;
-        renderAll();
-        scheduleBotIfNeeded();
+      renderLogs();
+      playTransactionsQueue(txs, txGen, function () {
+        finishAnimationCycle(txGen);
       });
       return;
     }
@@ -833,17 +1242,30 @@
     scheduleBotIfNeeded();
   }
 
-  function animateMoveSequence(state, move, txs) {
+  function animateMoveSequence(state, move, txs, existingGen) {
+    var gen = typeof existingGen === 'number' ? existingGen : ++runtime.animGen;
     runtime.isAnimating = true;
+    runtime.animState = {
+      type: 'move',
+      turnNumber: state.turnNumber,
+      isInteractive: false,
+      isObserver: runtime.session && runtime.session.mode === 'online' && move.playerId !== runtime.session.selfPlayerId,
+      startedAt: Date.now()
+    };
+    armNonInteractiveWatchdog(gen, 9500);
+
+    if (!runtime.manualModal) closeModal();
     els.die1.classList.add('rolling');
     renderTopHUD();
     renderCommandDock();
+    renderLogs();
 
     if (runtime.board3d) {
       runtime.board3d.syncState(state, true);
     }
 
     var finishMove = function () {
+      if (gen !== runtime.animGen) return;
       if (runtime.board3d) {
         runtime.board3d.syncState(state, false);
         var mover = Engine.getPlayerById(state, move.playerId);
@@ -857,26 +1279,22 @@
         SFX.playTileSound(landedTile, landedOwn, move.playerId);
       }
 
-      setTimeout(function () {
-        playTransactionsQueue(txs, function () {
-          runtime.isAnimating = false;
-          if (state.phase === 'DRAW_EVENT_CARD' && runtime.board3d) {
-            runtime.board3d.focusEventDeck();
-          }
-          renderAll();
-          scheduleBotIfNeeded();
+      scheduleAnimTimer(function () {
+        playTransactionsQueue(txs, gen, function () {
+          finishAnimationCycle(gen);
         });
-      }, 420);
+      }, 400, gen);
     };
 
     var runPawnHops = function () {
+      if (gen !== runtime.animGen) return;
       els.die1.classList.remove('rolling');
       renderDie();
 
       if (runtime.board3d) {
         runtime.board3d.animatePawnMove(move.playerId, move.path, null, finishMove);
       } else {
-        setTimeout(finishMove, 250);
+        scheduleAnimTimer(finishMove, 250, gen);
       }
     };
 
@@ -884,7 +1302,7 @@
       if (SFX) SFX.playDiceRoll();
       runtime.board3d.animateDieRoll(state.lastDie || state.lastDiceTotal || 1, runPawnHops);
     } else {
-      setTimeout(runPawnHops, 200);
+      scheduleAnimTimer(runPawnHops, 200, gen);
     }
   }
 
@@ -895,15 +1313,31 @@
   }
 
   function triggerDrawEventCard() {
-    if (runtime.isAnimating) return;
+    if (runtime.isAnimating || runtime.actionInFlight) return;
+    var gen = ++runtime.animGen;
     runtime.isAnimating = true;
+    runtime.animState = {
+      type: 'deck',
+      turnNumber: runtime.state ? runtime.state.turnNumber : 0,
+      isInteractive: false,
+      isObserver: false,
+      startedAt: Date.now()
+    };
+    armNonInteractiveWatchdog(gen, 4500);
+    renderCommandDock();
+
     if (runtime.board3d) {
       runtime.board3d.animateDrawEventCard(function () {
+        if (gen !== runtime.animGen) return;
+        clearAllAnimTimers();
         runtime.isAnimating = false;
+        runtime.animState = null;
         sendPlayerAction({ type: 'DRAW_EVENT_CARD' });
       });
     } else {
+      clearAllAnimTimers();
       runtime.isAnimating = false;
+      runtime.animState = null;
       sendPlayerAction({ type: 'DRAW_EVENT_CARD' });
     }
   }
@@ -913,30 +1347,47 @@
       clearTimeout(runtime.botTimer);
       runtime.botTimer = null;
     }
-    if (!runtime.state || runtime.isAnimating || runtime.state.phase === 'GAME_OVER') return;
-    if (!runtime.session.isHost) return;
+    if (!runtime.state || runtime.isAnimating || runtime.activeEventCardModal || runtime.state.phase === 'GAME_OVER') return;
+    if (!runtime.session || !runtime.session.isHost) return;
 
     var active = Engine.getActiveDecisionPlayer(runtime.state);
     if (!active || !active.isBot || active.bankrupt) return;
 
     runtime.botTimer = setTimeout(function () {
+      runtime.botTimer = null;
+      if (!runtime.state || runtime.isAnimating || runtime.activeEventCardModal || runtime.state.phase === 'GAME_OVER') return;
+      var activeNow = Engine.getActiveDecisionPlayer(runtime.state);
+      if (!activeNow || !activeNow.isBot || activeNow.bankrupt) return;
+
       var act = Engine.chooseBotAction(runtime.state);
       if (act) {
         if (act.type === 'DRAW_EVENT_CARD' && runtime.board3d) {
+          var gen = ++runtime.animGen;
           runtime.isAnimating = true;
+          runtime.animState = {
+            type: 'deck',
+            turnNumber: runtime.state.turnNumber,
+            isInteractive: false,
+            isObserver: true,
+            startedAt: Date.now()
+          };
+          armNonInteractiveWatchdog(gen, 4500);
           runtime.board3d.animateDrawEventCard(function () {
+            if (gen !== runtime.animGen) return;
+            clearAllAnimTimers();
             runtime.isAnimating = false;
-            applyAuthoritativeAction(active.id, act);
+            runtime.animState = null;
+            applyAuthoritativeAction(activeNow.id, act);
           });
         } else {
-          applyAuthoritativeAction(active.id, act);
+          applyAuthoritativeAction(activeNow.id, act);
         }
       }
     }, 1150);
   }
 
   function onBoardTileClick(tileIndex) {
-    if (!runtime.state) return;
+    if (!runtime.state || runtime.activeEventCardModal) return;
     if (runtime.state.phase === 'CHOOSE_TELEPORT' && canLocalUserControlCurrentTurn()) {
       var current = Engine.getCurrentPlayer(runtime.state);
       var tile = BD.TILES[tileIndex];
@@ -975,15 +1426,31 @@
       var isTurn = activeActor && activeActor.id === p.id && st.phase !== 'GAME_OVER';
       var propCount = Engine.getPlayerPropertyCount(st, p.id);
       var marketIncome = Engine.getPlayerMarketStartIncome(st, p.id);
+      var isRemoteOffline = Boolean(
+        runtime.session &&
+          runtime.session.mode === 'online' &&
+          !p.isBot &&
+          !p.bankrupt &&
+          p.id !== runtime.session.selfPlayerId &&
+          Object.keys(runtime.connectedPeers).length > 0 &&
+          !runtime.connectedPeers[p.id]
+      );
 
       var card = document.createElement('article');
-      card.className = 'player-card' + (isTurn ? ' active-turn' : '') + (p.bankrupt ? ' is-bankrupt' : '');
+      card.className =
+        'player-card' +
+        (isTurn ? ' active-turn' : '') +
+        (p.bankrupt ? ' is-bankrupt' : '') +
+        (isRemoteOffline ? ' is-offline' : '');
       card.setAttribute('data-player-id', p.id);
 
       var badges = '';
       if (p.isBot) badges += '<span class="pill pill-blue" style="padding:1px 6px;font-size:0.64rem;">Bot</span>';
       if (p.id === runtime.session.selfPlayerId && runtime.session.mode === 'online') {
         badges += '<span class="pill pill-gold" style="padding:1px 6px;font-size:0.64rem;">Sen</span>';
+      }
+      if (isRemoteOffline) {
+        badges += '<span class="pill pill-rose" style="padding:1px 6px;font-size:0.64rem;" title="Bu oyuncu şu an çevrimdışı, aynı oda koduyla geri dönebilir">Çevrimdışı</span>';
       }
       if (p.inInspection) badges += '<span class="pill pill-rose" style="padding:1px 6px;font-size:0.64rem;">🚨</span>';
       if (p.bankrupt) badges += '<span class="pill pill-rose" style="padding:1px 6px;font-size:0.64rem;">İflas</span>';
@@ -1090,7 +1557,8 @@
         var rollBtn = document.createElement('button');
         rollBtn.type = 'button';
         rollBtn.className = 'btn btn-primary btn-lg';
-        rollBtn.textContent = '🎲 Zar At';
+        rollBtn.disabled = Boolean(runtime.actionInFlight);
+        rollBtn.textContent = runtime.actionInFlight ? '🎲 Gönderiliyor...' : '🎲 Zar At';
         rollBtn.addEventListener('click', function () {
           sendPlayerAction({ type: 'ROLL_DICE' });
         });
@@ -1100,7 +1568,8 @@
         var drawBtn = document.createElement('button');
         drawBtn.type = 'button';
         drawBtn.className = 'btn btn-primary btn-lg';
-        drawBtn.textContent = '🃏 Ortadaki Desteden Kart Çek';
+        drawBtn.disabled = Boolean(runtime.actionInFlight);
+        drawBtn.textContent = runtime.actionInFlight ? '🃏 Çekiliyor...' : '🃏 Ortadaki Desteden Kart Çek';
         drawBtn.addEventListener('click', triggerDrawEventCard);
         els.centerActionRow.appendChild(drawBtn);
       } else if (st.phase === 'POST_ROLL') {
@@ -1108,7 +1577,8 @@
         var endBtn = document.createElement('button');
         endBtn.type = 'button';
         endBtn.className = 'btn btn-emerald btn-lg';
-        endBtn.textContent = '✅ Turu Bitir';
+        endBtn.disabled = Boolean(runtime.actionInFlight);
+        endBtn.textContent = runtime.actionInFlight ? '⏳ Gönderiliyor...' : '✅ Turu Bitir';
         endBtn.addEventListener('click', function () {
           sendPlayerAction({ type: 'END_TURN' });
         });
@@ -1118,12 +1588,56 @@
         hintBadge.className = 'pill pill-gold';
         hintBadge.textContent = '📦 3D tahtada gitmek istediğin mor kareye tıkla!';
         els.centerActionRow.appendChild(hintBadge);
+      } else {
+        var resumeModalBtn = document.createElement('button');
+        resumeModalBtn.type = 'button';
+        resumeModalBtn.className = 'btn btn-primary btn-sm';
+        resumeModalBtn.textContent = '📋 Karar Penceresini Aç';
+        resumeModalBtn.addEventListener('click', function () {
+          runtime.manualModal = null;
+          renderActiveModal();
+        });
+        els.centerActionRow.appendChild(resumeModalBtn);
       }
     } else if (!runtime.isAnimating && current && !current.isBot) {
-      var waitBadge = document.createElement('span');
-      waitBadge.className = 'pill';
-      waitBadge.textContent = '⏳ ' + current.name + ' hamlesini yapıyor...';
-      els.centerActionRow.appendChild(waitBadge);
+      var isTurnPlayerOffline = Boolean(
+        runtime.session &&
+          runtime.session.mode === 'online' &&
+          runtime.session.isHost &&
+          current.id !== runtime.session.selfPlayerId &&
+          !runtime.connectedPeers[current.id]
+      );
+      if (isTurnPlayerOffline) {
+        var offBadge = document.createElement('span');
+        offBadge.className = 'pill pill-rose';
+        offBadge.textContent = '⚠️ ' + current.name + ' çevrimdışı';
+        els.centerActionRow.appendChild(offBadge);
+
+        var copyLinkBtn = document.createElement('button');
+        copyLinkBtn.type = 'button';
+        copyLinkBtn.className = 'btn btn-ghost btn-sm';
+        copyLinkBtn.textContent = '🔗 Link Kopyala';
+        copyLinkBtn.addEventListener('click', copyRoomRejoinInfo);
+        els.centerActionRow.appendChild(copyLinkBtn);
+
+        var botAssistBtn = document.createElement('button');
+        botAssistBtn.type = 'button';
+        botAssistBtn.className = 'btn btn-blue btn-sm';
+        botAssistBtn.textContent = '🤖 1 Hamle Bot';
+        botAssistBtn.title = 'Oyuncu dönene kadar bu adımı yapay zekaya oynat';
+        botAssistBtn.addEventListener('click', runHostAiAssistForDisconnected);
+        els.centerActionRow.appendChild(botAssistBtn);
+      } else {
+        var waitBadge = document.createElement('span');
+        waitBadge.className = 'pill';
+        waitBadge.textContent = '⏳ ' + current.name + ' hamlesini yapıyor...';
+        els.centerActionRow.appendChild(waitBadge);
+      }
+    } else if (runtime.isAnimating) {
+      var animBadge = document.createElement('span');
+      animBadge.className = 'pill pill-gold';
+      animBadge.textContent = '✨ Hamle oynatılıyor...';
+      els.centerActionRow.appendChild(animBadge);
     }
 
     var latestLog = st.logs && st.logs[0] ? st.logs[0].text : 'Tek zarını at ve İstanbul’da ilerle!';
@@ -1163,7 +1677,22 @@
   }
 
   function renderActiveModal() {
+    if (runtime.seatRequiredInfo) {
+      renderSeatClaimModal(runtime.seatRequiredInfo);
+      return;
+    }
+
+    // NEVER destroy an active Event Card reveal modal from renderActiveModal!
+    if (runtime.activeEventCardModal) {
+      return;
+    }
+
     var st = runtime.state;
+    if (runtime.manualModal === 'exit') {
+      renderExitConfirmModal();
+      return;
+    }
+
     if (!st || runtime.isAnimating) {
       if (!runtime.manualModal) closeModal();
       return;
@@ -1246,16 +1775,33 @@
     closeModal();
   }
 
-  function showEventCardRevealModal(card, onDone) {
+  function showEventCardRevealModal(card, gen, onDone) {
+    if (gen !== runtime.animGen) return;
+    runtime.activeEventCardModal = true;
+
+    var player = Engine.getPlayerById(runtime.state, card.playerId);
+    var isObserver = Boolean(
+      runtime.session && runtime.session.mode === 'online' && card.playerId !== runtime.session.selfPlayerId
+    );
+    var autoDismiss = Boolean((player && player.isBot) || isObserver);
+
     var accBadge =
       card.targetAccount === 'bank'
         ? '<span class="pill pill-blue">💳 Banka Hesabı Olayı</span>'
         : '<span class="pill pill-emerald">💵 Nakit Cüzdanı Olayı</span>';
 
+    var drawerNote =
+      isObserver && player
+        ? '<div style="font-size:0.74rem;color:#cbd5e1;margin-bottom:8px;">🃏 <strong>' +
+          escapeHtml(player.name) +
+          '</strong> bu kartı çekti</div>'
+        : '';
+
     openModalHtml(
       '<div class="event-flip-scene">' +
         '<div id="event-flip-card" class="event-flip-card">' +
         '<div class="event-face">' +
+        drawerNote +
         accBadge +
         '<div style="font-size:3rem;margin:10px 0 6px;">' +
         card.icon +
@@ -1270,30 +1816,33 @@
         '</div>' +
         '</div>' +
         '<div style="text-align:center;">' +
-        '<button type="button" id="btn-close-event-card" class="btn btn-primary">Uygula ve Devam Et</button>' +
+        '<button type="button" id="btn-close-event-card" class="btn btn-primary">' +
+        (autoDismiss ? 'Tamam (Otomatik Devam Ediyor...)' : 'Uygula ve Devam Et') +
+        '</button>' +
         '</div>',
       false,
       false
     );
 
-    setTimeout(function () {
+    scheduleAnimTimer(function () {
       var flipEl = document.getElementById('event-flip-card');
       if (flipEl) flipEl.classList.add('revealed');
-    }, 60);
+    }, 60, gen);
 
     var resolved = false;
     function finish() {
-      if (resolved) return;
+      if (resolved || gen !== runtime.animGen) return;
       resolved = true;
+      runtime.activeEventCardModal = false;
       closeModal();
       if (onDone) onDone();
     }
 
-    document.getElementById('btn-close-event-card').addEventListener('click', finish);
-    // Auto-continue for bots so game never stalls
-    var player = Engine.getPlayerById(runtime.state, card.playerId);
-    if (player && player.isBot) {
-      setTimeout(finish, 2100);
+    var closeBtn = document.getElementById('btn-close-event-card');
+    if (closeBtn) closeBtn.addEventListener('click', finish);
+    // Auto-continue for bots AND online observers so nobody's screen ever stalls!
+    if (autoDismiss) {
+      scheduleAnimTimer(finish, 2300, gen);
     }
   }
 
@@ -2716,11 +3265,312 @@
     document.getElementById('modal-close-tile').addEventListener('click', closeManualModal);
   }
 
+  function buildRejoinUrl(roomCode) {
+    try {
+      var u = new URL('index.html', global.location.href);
+      u.search = '?rejoin=' + encodeURIComponent(roomCode);
+      return u.toString();
+    } catch (e) {
+      return 'index.html?rejoin=' + encodeURIComponent(roomCode);
+    }
+  }
+
+  function copyRoomRejoinInfo() {
+    if (!runtime.session || runtime.session.mode !== 'online' || !runtime.session.roomCode) {
+      showToast('Bu maç yerel modda oynanıyor.', 'info');
+      return;
+    }
+    var code = runtime.session.roomCode;
+    var link = buildRejoinUrl(code);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard
+        .writeText(link)
+        .then(function () {
+          showToast('📋 Geri bağlanma linki kopyalandı! (Oda: ' + code + ')', 'success');
+        })
+        .catch(function () {
+          showToast('Oda kodu: ' + code, 'success');
+        });
+    } else {
+      showToast('Oda kodu: ' + code, 'success');
+    }
+  }
+
+  function updateReconnectBanner() {
+    if (!els.reconnectBanner) return;
+    if (runtime.isDisconnected && runtime.session && runtime.session.mode === 'online') {
+      els.reconnectBannerMsg.textContent =
+        runtime.disconnectReason || 'Bağlantı kesildi — Odaya tekrar bağlanılıyor...';
+      els.reconnectBanner.classList.remove('hidden');
+      if (els.btnSyncReconnect) {
+        els.btnSyncReconnect.textContent = '🔄 Yeniden Bağlan';
+        els.btnSyncReconnect.className = 'btn btn-danger btn-sm';
+      }
+    } else {
+      els.reconnectBanner.classList.add('hidden');
+      if (els.btnSyncReconnect) {
+        els.btnSyncReconnect.textContent = '🔄 Senkronize';
+        els.btnSyncReconnect.className = 'btn btn-ghost btn-sm';
+      }
+    }
+  }
+
+  function runHostAiAssistForDisconnected() {
+    if (!runtime.state || !runtime.session || !runtime.session.isHost) return;
+    if (runtime.isAnimating || runtime.state.phase === 'GAME_OVER') return;
+    var active = Engine.getActiveDecisionPlayer(runtime.state);
+    if (!active || active.isBot || active.id === runtime.session.selfPlayerId) return;
+    var act = Engine.chooseBotAction(runtime.state, true);
+    if (!act) return;
+    showToast('🤖 ' + active.name + ' için 1 hamle yapay zeka ile oynatıldı.', 'success');
+    applyAuthoritativeAction(active.id, act);
+  }
+
+  function triggerManualSyncOrReconnect() {
+    if (!runtime.session || runtime.session.mode !== 'online') return;
+
+    // Also unstick any stale non-interactive animation immediately if user clicks Sync!
+    if (runtime.isAnimating && (!runtime.animState || !runtime.animState.isInteractive)) {
+      cancelActiveAnimations();
+    }
+    clearActionInFlight();
+
+    if (runtime.session.isHost) {
+      if (runtime.netHost) {
+        runtime.netHost.ensureConnected();
+        if (runtime.state) {
+          runtime.netHost.broadcastState(runtime.state, true);
+        }
+      }
+      if (runtime.state) {
+        if (runtime.board3d) runtime.board3d.syncState(runtime.state, false);
+        renderAll();
+      }
+      showToast('🔄 Oda bağlantısı kontrol edildi ve tüm oyuncular senkronize edildi.', 'success');
+    } else if (runtime.netGuest) {
+      if (runtime.netGuest.connected) {
+        runtime.netGuest.requestSync();
+        showToast('🔄 Oyun durumu oda kurucusundan senkronize ediliyor...', 'success');
+      } else {
+        runtime.netGuest.manualReconnect();
+        showToast('🔄 Odaya yeniden bağlanılıyor...', 'info');
+      }
+    }
+  }
+
+  function renderSeatClaimModal(info) {
+    var seats = (info && info.availableSeats) || [];
+    var seatsHtml = '';
+    if (seats.length === 0) {
+      seatsHtml =
+        '<div class="status-banner error" style="margin:12px 0;">Bu odada şu an boş/çevrimdışı oyuncu koltuğu bulunmuyor. Tüm oyuncular oyuna bağlı görünüyor.</div>';
+    } else {
+      seatsHtml = '<div class="seat-claim-list">';
+      seats.forEach(function (seat) {
+        seatsHtml +=
+          '<button type="button" class="seat-claim-btn" data-claim-seat="' +
+          escapeHtml(seat.id) +
+          '">' +
+          '<div class="seat-claim-left">' +
+          Avatar.renderAvatarSVG(seat.avatar, 42) +
+          '<div>' +
+          '<div style="font-weight:800;font-size:0.95rem;color:#ffffff;">' +
+          escapeHtml(seat.name) +
+          '</div>' +
+          '<div style="font-size:0.75rem;color:#94a3b8;">💵 ' +
+          formatMoney(seat.cash) +
+          ' • 💳 ' +
+          formatMoney(seat.bank) +
+          '</div>' +
+          '</div>' +
+          '</div>' +
+          '<span class="pill pill-gold">Bu Koltuğa Geç →</span>' +
+          '</button>';
+      });
+      seatsHtml += '</div>';
+    }
+
+    openModalHtml(
+      '<div class="modal-header">' +
+        '<div>' +
+        '<span class="pill pill-gold" style="margin-bottom:5px;">🔄 ODAYA GERİ DÖN • ' +
+        escapeHtml(info.roomCode || '') +
+        '</span>' +
+        '<h2 class="modal-title">Oyuncu Koltuğunu Seç</h2>' +
+        '<p class="modal-subtitle">Oda şu an <strong>Tur ' +
+        (info.turnNumber || 1) +
+        '</strong> aşamasında. Devam etmek istediğin karakteri seç:</p>' +
+        '</div>' +
+        '</div>' +
+        seatsHtml +
+        '<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:12px;">' +
+        '<a href="index.html" class="btn btn-ghost btn-sm">← Lobiye Dön</a>' +
+        '<button type="button" id="btn-retry-seat-check" class="btn btn-blue btn-sm">🔄 Listeyi Yenile</button>' +
+        '</div>',
+      false,
+      false
+    );
+
+    els.modalCard.querySelectorAll('[data-claim-seat]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var chosenId = this.getAttribute('data-claim-seat');
+        runtime.session.selfPlayerId = chosenId;
+        runtime.seatRequiredInfo = null;
+        try {
+          var rawProf = localStorage.getItem(STORAGE_PROFILE_KEY);
+          if (rawProf) {
+            var prof = JSON.parse(rawProf);
+            prof.playerId = chosenId;
+            localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify(prof));
+          }
+        } catch (e) {
+          // ignore
+        }
+        persistSessionAndState(runtime.state);
+        closeModal();
+        showToast('Koltuk seçildi! Oyun senkronize ediliyor...', 'success');
+        if (runtime.netGuest) {
+          runtime.netGuest.claimSeat(chosenId);
+        }
+      });
+    });
+
+    var retryBtn = document.getElementById('btn-retry-seat-check');
+    if (retryBtn) {
+      retryBtn.addEventListener('click', function () {
+        if (runtime.netGuest) runtime.netGuest.manualReconnect();
+      });
+    }
+  }
+
+  function renderExitConfirmModal() {
+    var sess = runtime.session;
+    var isOnline = sess && sess.mode === 'online';
+    var isHost = Boolean(sess && sess.isHost);
+    var code = sess ? sess.roomCode : '-';
+
+    var descHtml = '';
+    if (isOnline && !isHost) {
+      descHtml =
+        'Oyundan çıkıp lobiye dönsen bile <strong>' +
+        escapeHtml(code) +
+        '</strong> odasındaki koltuğun, paran ve tüm mülklerin korunur.<br><br>' +
+        'İstediğin zaman lobideki <strong>"Odaya Tekrar Bağlan"</strong> kartından veya oda kodunu girerek kaldığın yerden devam edebilirsin.';
+    } else if (isOnline && isHost) {
+      descHtml =
+        'Bu odanın kurucusu sensin. Oyun durumun (Tur ' +
+        (runtime.state ? runtime.state.turnNumber : 1) +
+        ') tarayıcına otomatik kaydedildi.<br><br>' +
+        'Lobiye dönersen bağlantı geçici olarak durur; ancak lobiden <strong>"Odayı Yeniden Aç ve Devam Et (' +
+        escapeHtml(code) +
+        ')"</strong> butonuna bastığında aynı oda koduyla maçı kaldığı yerden açabilir ve arkadaşların otomatik tekrar bağlanabilir.';
+    } else {
+      descHtml =
+        'Yerel oyunun (Tur ' +
+        (runtime.state ? runtime.state.turnNumber : 1) +
+        ') otomatik kaydedildi. Lobiden istediğin zaman tek tıkla kaldığın yerden devam edebilirsin.';
+    }
+
+    openModalHtml(
+      '<div class="modal-header">' +
+        '<div>' +
+        '<h2 class="modal-title">🚪 Lobiye Dön / Çıkış Seçenekleri</h2>' +
+        '<p class="modal-subtitle">' +
+        (isOnline ? 'Online Oda: <strong>' + escapeHtml(code) + '</strong>' : 'Yerel / Botlu Oyun') +
+        '</p>' +
+        '</div>' +
+        '<button type="button" id="modal-close-exit" class="modal-close-btn">✕</button>' +
+        '</div>' +
+        '<div class="exit-info-box">' +
+        descHtml +
+        '</div>' +
+        '<div class="exit-actions-row">' +
+        (isOnline
+          ? '<button type="button" id="btn-exit-copy-link" class="btn btn-blue btn-sm" style="margin-right:auto;">🔗 Geri Bağlanma Linkini Kopyala</button>'
+          : '') +
+        '<button type="button" id="btn-exit-stay" class="btn btn-ghost">Oyunda Kal</button>' +
+        '<button type="button" id="btn-exit-forget" class="btn btn-danger btn-sm">🗑️ Kaydı Sil &amp; Çık</button>' +
+        '<button type="button" id="btn-exit-save-lobby" class="btn btn-primary">💾 Kaydet &amp; Lobiye Dön</button>' +
+        '</div>',
+      false,
+      true
+    );
+
+    document.getElementById('modal-close-exit').addEventListener('click', closeManualModal);
+    document.getElementById('btn-exit-stay').addEventListener('click', closeManualModal);
+
+    var copyBtn = document.getElementById('btn-exit-copy-link');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', copyRoomRejoinInfo);
+    }
+
+    document.getElementById('btn-exit-save-lobby').addEventListener('click', function () {
+      persistSessionAndState(runtime.state);
+      teardownNetworkCleanly();
+      global.location.href = 'index.html';
+    });
+
+    document.getElementById('btn-exit-forget').addEventListener('click', function () {
+      if (Storage && sess && sess.roomCode) {
+        Storage.clearActiveMatch(sess.roomCode);
+      }
+      try {
+        sessionStorage.removeItem(STORAGE_SESSION_KEY);
+      } catch (e) {
+        // ignore
+      }
+      teardownNetworkCleanly();
+      global.location.href = 'index.html';
+    });
+  }
+
+  function teardownNetworkCleanly() {
+    if (runtime.botTimer) {
+      clearTimeout(runtime.botTimer);
+      runtime.botTimer = null;
+    }
+    clearActionInFlight();
+    cancelActiveAnimations();
+    if (runtime.netHost) {
+      runtime.netHost.destroy();
+      runtime.netHost = null;
+    }
+    if (runtime.netGuest) {
+      runtime.netGuest.destroy();
+      runtime.netGuest = null;
+    }
+  }
+
   function showNoSessionFallback() {
+    var savedMatch = Storage ? Storage.loadActiveMatch() : null;
+    var resumeBtnHtml = '';
+    if (savedMatch && savedMatch.roomCode) {
+      var resumeLabel =
+        savedMatch.mode === 'local'
+          ? '▶️ Kayıtlı Yerel Maça Devam Et (Tur ' + savedMatch.turnNumber + ')'
+          : savedMatch.isHost
+          ? '👑 Odayı Yeniden Aç (' + escapeHtml(savedMatch.roomCode) + ' • Tur ' + savedMatch.turnNumber + ')'
+          : '🔄 Odaya Tekrar Bağlan (' + escapeHtml(savedMatch.roomCode) + ')';
+      resumeBtnHtml =
+        '<div style="margin:12px 0 6px;">' +
+        '<button type="button" id="btn-fallback-resume" class="btn btn-emerald btn-lg" style="width:100%;max-width:400px;">' +
+        resumeLabel +
+        '</button>' +
+        '</div>';
+    }
+
     openModalHtml(
       '<div style="text-align:center;padding:10px 0;">' +
         '<h2 class="modal-title font-display">Oturum Bulunamadı</h2>' +
-        '<p class="modal-subtitle" style="margin:10px 0 18px;">Bir oda kurmak veya arkadaşının odasına katılmak için lobiye dön, ya da hemen 3D tahtada hızlı bir bot maçı başlat.</p>' +
+        '<p class="modal-subtitle" style="margin:8px 0 12px;">Kaldığın odaya oda koduyla hemen geri bağlanabilir, lobiye dönebilir veya hızlı bir bot maçı başlatabilirsin.</p>' +
+        resumeBtnHtml +
+        '<div class="fallback-rejoin-box">' +
+        '<div style="font-size:0.78rem;font-weight:800;color:#7dd3fc;">🔄 Aktif Online Odaya Tekrar Bağlan</div>' +
+        '<div class="fallback-rejoin-row">' +
+        '<input type="text" id="fallback-room-code" class="fallback-code-input" maxlength="6" placeholder="KOD">' +
+        '<button type="button" id="btn-fallback-join-code" class="btn btn-blue" style="flex:1;">Odaya Bağlan</button>' +
+        '</div>' +
+        '</div>' +
         '<div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">' +
         '<a href="index.html" class="btn btn-ghost">← Lobiye Dön</a>' +
         '<button type="button" id="btn-quick-bot-match" class="btn btn-primary">🤖 Hızlı 3 Oyunculu 3D Maç</button>' +
@@ -2730,81 +3580,284 @@
       false
     );
 
+    var resumeBtn = document.getElementById('btn-fallback-resume');
+    if (resumeBtn && savedMatch) {
+      resumeBtn.addEventListener('click', function () {
+        var profile = loadSavedProfile();
+        var sess = {
+          roomCode: savedMatch.roomCode,
+          mode: savedMatch.mode,
+          isHost: Boolean(savedMatch.isHost),
+          selfPlayerId: savedMatch.selfPlayerId || profile.playerId || 'p-' + Math.random().toString(36).slice(2, 9),
+          selfPlayerName: savedMatch.selfPlayerName || profile.name,
+          players: savedMatch.players || [],
+          _isFresh: false
+        };
+        closeModal();
+        startWithSession(sess);
+      });
+    }
+
+    var joinCodeBtn = document.getElementById('btn-fallback-join-code');
+    var joinCodeInput = document.getElementById('fallback-room-code');
+    var doCodeRejoin = function () {
+      var raw = joinCodeInput ? joinCodeInput.value : '';
+      var code = Storage ? Storage.normalizeRoomCode(raw) : String(raw || '').toUpperCase().trim();
+      if (code.length < 4) {
+        showToast('Lütfen geçerli bir oda kodu gir.', 'error');
+        return;
+      }
+      var profile = loadSavedProfile();
+      var pid = profile.playerId || 'p-' + Math.random().toString(36).slice(2, 9);
+      closeModal();
+      startWithSession({
+        roomCode: code,
+        mode: 'online',
+        isHost: false,
+        selfPlayerId: pid,
+        selfPlayerName: profile.name,
+        players: [],
+        _isFresh: false
+      });
+    };
+    if (joinCodeBtn) joinCodeBtn.addEventListener('click', doCodeRejoin);
+    if (joinCodeInput) {
+      joinCodeInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') doCodeRejoin();
+      });
+    }
+
     document.getElementById('btn-quick-bot-match').addEventListener('click', function () {
       var quickSession = {
         roomCode: 'HIZLI',
         mode: 'local',
         isHost: true,
         selfPlayerId: 'quick-p1',
+        selfPlayerName: 'Patron',
         players: [
           { id: 'quick-p1', name: 'Patron', avatar: Avatar.createDefaultAvatar(0), isBot: false },
           { id: 'quick-bot1', name: 'Boğaz Kurdu', avatar: Avatar.createDefaultAvatar(1), isBot: true },
           { id: 'quick-bot2', name: 'Galata Tüccarı', avatar: Avatar.createDefaultAvatar(2), isBot: true }
-        ]
+        ],
+        _isFresh: true
       };
+      closeModal();
       startWithSession(quickSession);
     });
   }
 
   function startWithSession(session) {
     runtime.session = session;
+    runtime.isDisconnected = false;
+    runtime.disconnectReason = '';
+    runtime.seatRequiredInfo = null;
+    updateReconnectBanner();
+
     els.roomBadge.textContent = session.mode === 'online' ? 'Oda: ' + session.roomCode : 'Yerel / Botlu Mod';
+    if (els.btnSyncReconnect) {
+      els.btnSyncReconnect.classList.toggle('hidden', session.mode !== 'online');
+    }
+
+    // Keep browser URL clean & bookmarkable/refreshable for seamless reconnect!
+    try {
+      var cleanUrl = new URL(global.location.href);
+      cleanUrl.searchParams.set('room', session.roomCode);
+      cleanUrl.searchParams.set('role', session.isHost ? 'host' : 'guest');
+      cleanUrl.searchParams.set('pid', session.selfPlayerId);
+      cleanUrl.searchParams.set('mode', session.mode);
+      cleanUrl.searchParams.delete('fresh');
+      global.history.replaceState(null, '', cleanUrl.toString());
+    } catch (e) {
+      // ignore history errors
+    }
 
     init3DBoardIfNeeded();
+
+    var isFresh = Boolean(session._isFresh);
+    if (isFresh && Storage && (session.isHost || session.mode === 'local')) {
+      Storage.clearGameState(session.roomCode);
+    }
 
     if (session.mode === 'online') {
       if (session.isHost) {
         els.netStatusPill.textContent = 'Host Bağlanıyor...';
-        runtime.state = Engine.createGameState(session.players, {
-          roomCode: session.roomCode,
-          mode: 'online'
-        });
+        var restoredOnline = null;
+        if (!isFresh && Storage) {
+          var dumpOnline = Storage.loadGameState(session.roomCode);
+          if (dumpOnline && dumpOnline.state && dumpOnline.state.phase !== 'GAME_OVER') {
+            restoredOnline = dumpOnline.state;
+          }
+        }
+
+        if (restoredOnline) {
+          runtime.state = restoredOnline;
+          showToast('👑 Oda ' + session.roomCode + ' kaldığı yerden açıldı (Tur ' + restoredOnline.turnNumber + ')!', 'success');
+        } else {
+          runtime.state = Engine.createGameState(session.players, {
+            roomCode: session.roomCode,
+            mode: 'online'
+          });
+        }
+
+        runtime.connectedPeers = {};
+        runtime.connectedPeers[session.selfPlayerId] = true;
+
         runtime.netHost = new Network.GameHost({
           roomCode: session.roomCode,
+          hostPlayerId: session.selfPlayerId,
           getState: function () {
             return runtime.state;
           },
           onAction: function (pid, act) {
             applyAuthoritativeAction(pid, act);
           },
-          onPeersChange: function (peersMap) {
-            runtime.connectedPeers = peersMap;
-            var count = Object.keys(peersMap).length;
-            els.netStatusPill.textContent = '🌐 Online (' + (count + 1) + ' bağlı)';
+          onPeersChange: function (peersMap, evt) {
+            runtime.connectedPeers = peersMap || {};
+            var count = Object.keys(runtime.connectedPeers).length;
+            els.netStatusPill.textContent = '🌐 Online (' + count + ' bağlı)';
+            if (evt && evt.playerId && runtime.state) {
+              var evPlayer = Engine.getPlayerById(runtime.state, evt.playerId);
+              if (evPlayer) {
+                if (evt.type === 'join' && evt.isReconnect) {
+                  showToast('🔄 ' + evPlayer.name + ' odaya tekrar bağlandı!', 'success');
+                } else if (evt.type === 'leave') {
+                  showToast('⚠️ ' + evPlayer.name + ' bağlantısı kesildi. Aynı oda koduyla dönebilir.', 'error');
+                }
+              }
+            }
+            if (runtime.state) {
+              renderTopHUD();
+              renderCommandDock();
+            }
           },
-          onStatus: function (msg) {
+          onStatus: function (msg, isHealthy) {
             els.netStatusPill.textContent = msg;
+            if (isHealthy === false) {
+              runtime.isDisconnected = true;
+              runtime.disconnectReason = msg;
+            } else if (isHealthy === true) {
+              runtime.isDisconnected = false;
+              runtime.disconnectReason = '';
+            }
+            updateReconnectBanner();
           }
         });
-        handleIncomingState(runtime.state);
+        handleIncomingState(runtime.state, { fullSync: true });
       } else {
         els.netStatusPill.textContent = 'Odaya bağlanılıyor...';
+        persistSessionAndState(null);
         runtime.netGuest = new Network.GameGuest({
           roomCode: session.roomCode,
           playerId: session.selfPlayerId,
-          onStateSync: function (syncedState) {
-            handleIncomingState(syncedState);
+          playerName: session.selfPlayerName || loadSavedProfile().name,
+          onStateSync: function (syncedState, fullSync, peersMap) {
+            if (peersMap) runtime.connectedPeers = peersMap;
+            var wasDisconnected = runtime.isDisconnected;
+            runtime.isDisconnected = false;
+            runtime.disconnectReason = '';
+            updateReconnectBanner();
+            if (wasDisconnected) {
+              showToast('✅ Odaya yeniden bağlandın! Oyun senkronize edildi.', 'success');
+            }
+            handleIncomingState(syncedState, { fullSync: Boolean(fullSync) });
+          },
+          onPeersUpdate: function (peersMap) {
+            runtime.connectedPeers = peersMap || {};
+            if (runtime.state) renderTopHUD();
+          },
+          onActionError: function (errMsg, syncedState, peersMap) {
+            clearActionInFlight();
+            if (peersMap) runtime.connectedPeers = peersMap;
+            showToast(errMsg, 'error');
+            if (syncedState) {
+              handleIncomingState(syncedState, { fullSync: true });
+            } else {
+              renderCommandDock();
+            }
+          },
+          onSeatRequired: function (info) {
+            runtime.isDisconnected = false;
+            updateReconnectBanner();
+            runtime.seatRequiredInfo = info;
+            renderActiveModal();
+          },
+          onConnectionChange: function (isConnected, statusMsg) {
+            els.netStatusPill.textContent = statusMsg || (isConnected ? 'Bağlı' : 'Bağlantı kesildi');
+            runtime.isDisconnected = !isConnected;
+            runtime.disconnectReason = statusMsg || '';
+            if (!isConnected) {
+              clearActionInFlight();
+            }
+            updateReconnectBanner();
           },
           onStatus: function (msg) {
             els.netStatusPill.textContent = msg;
           },
           onError: function (errMsg) {
             els.netStatusPill.textContent = errMsg;
+            runtime.isDisconnected = true;
+            runtime.disconnectReason = errMsg;
+            updateReconnectBanner();
             showToast(errMsg, 'error');
           }
         });
       }
     } else {
       els.netStatusPill.textContent = '🤖 Yerel 3D Maç';
-      runtime.state = Engine.createGameState(session.players, {
-        roomCode: session.roomCode,
-        mode: 'local'
-      });
-      handleIncomingState(runtime.state);
+      var restoredLocal = null;
+      if (!isFresh && Storage) {
+        var dumpLocal = Storage.loadGameState(session.roomCode);
+        if (dumpLocal && dumpLocal.state && dumpLocal.state.phase !== 'GAME_OVER') {
+          restoredLocal = dumpLocal.state;
+        }
+      }
+
+      if (restoredLocal) {
+        runtime.state = restoredLocal;
+        showToast('💾 Kayıtlı yerel oyun yüklendi (Tur ' + restoredLocal.turnNumber + ')!', 'success');
+      } else {
+        runtime.state = Engine.createGameState(session.players, {
+          roomCode: session.roomCode,
+          mode: 'local'
+        });
+      }
+      handleIncomingState(runtime.state, { fullSync: true });
     }
   }
 
   function bindGlobalUi() {
+    if (els.roomBadge) {
+      els.roomBadge.addEventListener('click', copyRoomRejoinInfo);
+    }
+
+    if (els.btnSyncReconnect) {
+      els.btnSyncReconnect.addEventListener('click', triggerManualSyncOrReconnect);
+    }
+
+    if (els.btnBannerReconnect) {
+      els.btnBannerReconnect.addEventListener('click', triggerManualSyncOrReconnect);
+    }
+
+    if (els.btnBannerLobby) {
+      els.btnBannerLobby.addEventListener('click', function () {
+        persistSessionAndState(runtime.state);
+        teardownNetworkCleanly();
+        global.location.href = 'index.html';
+      });
+    }
+
+    if (els.btnExitLobby) {
+      els.btnExitLobby.addEventListener('click', function () {
+        if (!runtime.state && !runtime.session) {
+          global.location.href = 'index.html';
+          return;
+        }
+        if (runtime.activeEventCardModal) return;
+        runtime.manualModal = 'exit';
+        renderActiveModal();
+      });
+    }
+
     if (els.btnToggleSfx) {
       var syncSfxLabel = function () {
         var isMuted = SFX && SFX.isMuted();
@@ -2820,19 +3873,19 @@
     }
 
     els.btnOpenBank.addEventListener('click', function () {
-      if (!runtime.state) return;
+      if (!runtime.state || runtime.activeEventCardModal) return;
       runtime.bankScreen = 'home';
       runtime.manualModal = 'bank';
       renderActiveModal();
     });
     els.btnOpenProps.addEventListener('click', function () {
-      if (!runtime.state) return;
+      if (!runtime.state || runtime.activeEventCardModal) return;
       runtime.bankScreen = 'properties';
       runtime.manualModal = 'bank';
       renderActiveModal();
     });
     els.btnOpenRules.addEventListener('click', function () {
-      if (!runtime.state) return;
+      if (!runtime.state || runtime.activeEventCardModal) return;
       runtime.manualModal = 'rules';
       renderActiveModal();
     });
@@ -2860,12 +3913,58 @@
       var active = els.camFollow.classList.toggle('active');
       if (runtime.board3d) runtime.board3d.setFollowEnabled(active);
     });
+
+    // If user returns from a backgrounded tab where requestAnimationFrame paused an animation,
+    // cleanly fast-forward stale non-interactive animations and re-sync online connection.
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState !== 'visible') return;
+      if (
+        runtime.isAnimating &&
+        runtime.animState &&
+        !runtime.animState.isInteractive &&
+        Date.now() - (runtime.animState.startedAt || 0) > 2500
+      ) {
+        cancelActiveAnimations();
+        var queued = runtime.pendingNextState;
+        runtime.pendingNextState = null;
+        if (queued) {
+          handleIncomingState(queued, { fromQueue: true });
+        } else if (runtime.state) {
+          if (runtime.board3d) runtime.board3d.syncState(runtime.state, false);
+          renderAll();
+          scheduleBotIfNeeded();
+        }
+      }
+      if (runtime.session && runtime.session.mode === 'online') {
+        if (runtime.netGuest && !runtime.netGuest.connected) {
+          runtime.netGuest.manualReconnect();
+        } else if (runtime.netHost) {
+          runtime.netHost.ensureConnected();
+        }
+      }
+    });
+
+    var onUnload = function () {
+      persistSessionAndState(runtime.state);
+      if (runtime.netHost) runtime.netHost.destroy();
+      if (runtime.netGuest) runtime.netGuest.destroy();
+    };
+    global.addEventListener('beforeunload', onUnload);
+    global.addEventListener('pagehide', onUnload);
   }
 
   function init() {
     bindGlobalUi();
     var session = loadSession();
-    if (!session || (!session.players.length && session.isHost)) {
+    if (!session) {
+      init3DBoardIfNeeded();
+      showNoSessionFallback();
+      return;
+    }
+    var hasSavedState = Boolean(
+      Storage && !session._isFresh && (session.isHost || session.mode === 'local') && Storage.loadGameState(session.roomCode)
+    );
+    if (session.isHost && !session.players.length && !hasSavedState) {
       init3DBoardIfNeeded();
       showNoSessionFallback();
       return;
