@@ -1391,8 +1391,8 @@
     if (runtime.state.phase === 'CHOOSE_TELEPORT' && canLocalUserControlCurrentTurn()) {
       var current = Engine.getCurrentPlayer(runtime.state);
       var tile = BD.TILES[tileIndex];
-      if (tileIndex === 0 || tileIndex === current.pos || tile.type === 'toptanci') {
-        showToast('Başlangıç veya Toptancı karesi dışında bir kare seçmelisin.', 'error');
+      if (tileIndex === 0 || tileIndex === current.pos || tile.type === 'toptanci' || tile.subtype === 'musteri_akini') {
+        showToast('Başlangıç, Toptancı veya Müşteri Akını karesi dışında bir kare seçmelisin.', 'error');
         return;
       }
       sendPlayerAction({ type: 'CHOOSE_TELEPORT', targetTileIndex: tileIndex });
@@ -1419,6 +1419,7 @@
     var st = runtime.state;
     els.turnCounterPill.textContent = 'Tur ' + st.turnNumber;
     els.playersHud.innerHTML = '';
+    els.playersHud.classList.toggle('compact-hud', st.players.length > 4);
 
     var activeActor = Engine.getActiveDecisionPlayer(st);
 
@@ -2099,7 +2100,7 @@
       btnsHtml = '<button type="button" id="btn-hub-roll" class="btn btn-primary btn-lg">📡 Piyasa Zarı At (1–6)</button>';
     } else {
       bodyHtml =
-        'Kendi <strong>🚁 Boğaz Heliportundasın!</strong> Başlangıç veya Toptancı hariç tahtadaki istediğin herhangi bir kareye VIP uçuş yapabilirsin.';
+        'Kendi <strong>🚁 Boğaz Heliportundasın!</strong> Başlangıç, Toptancı veya Müşteri Akını hariç tahtadaki istediğin herhangi bir kareye VIP uçuş yapabilirsin.';
       btnsHtml =
         '<button type="button" id="btn-hub-skip" class="btn btn-ghost">Burada Kal</button>' +
         '<button type="button" id="btn-hub-fly" class="btn btn-primary btn-lg">🚁 İstediğin Kareye Uç</button>';
@@ -2961,6 +2962,58 @@
     );
   }
 
+  function buildOwnerProfileCardHtml(owner) {
+    if (!owner) return '';
+    var ownerColor = owner.color || (owner.avatar && owner.avatar.bgColor) || '#fbbf24';
+    var propCount = Engine.getPlayerPropertyCount(runtime.state, owner.id);
+    var badges = '';
+    if (owner.isBot) {
+      badges += '<span class="pill pill-blue" style="padding:1px 6px;font-size:0.65rem;">🤖 Bot</span>';
+    }
+    if (runtime.session && runtime.session.mode === 'online' && owner.id === runtime.session.selfPlayerId) {
+      badges += '<span class="pill pill-gold" style="padding:1px 6px;font-size:0.65rem;">Sen</span>';
+    }
+    if (owner.bankrupt) {
+      badges += '<span class="pill pill-rose" style="padding:1px 6px;font-size:0.65rem;">İflas</span>';
+    }
+
+    return (
+      '<div class="tile-owner-card" style="border-color:' +
+      escapeHtml(ownerColor) +
+      ';">' +
+      '<div class="tile-owner-left">' +
+      '<div class="tile-owner-avatar" style="box-shadow:0 0 0 2px ' +
+      escapeHtml(ownerColor) +
+      ', 0 6px 14px rgba(0,0,0,0.55);">' +
+      Avatar.renderAvatarSVG(owner.avatar, 50) +
+      '</div>' +
+      '<div>' +
+      '<div class="tile-owner-eyebrow"><span class="tile-owner-dot" style="background:' +
+      escapeHtml(ownerColor) +
+      ';"></span>MÜLK SAHİBİ</div>' +
+      '<div class="tile-owner-name">' +
+      '<span>' +
+      escapeHtml(owner.name) +
+      '</span>' +
+      badges +
+      '</div>' +
+      '</div>' +
+      '</div>' +
+      '<div class="tile-owner-stats">' +
+      '<span class="stat-chip">🏢 ' +
+      propCount +
+      ' Mülk</span>' +
+      '<span class="stat-chip" style="color:#6ee7b7;">💵 ' +
+      formatMoney(owner.cash) +
+      '</span>' +
+      '<span class="stat-chip" style="color:#7dd3fc;">💳 ' +
+      formatMoney(owner.bank) +
+      '</span>' +
+      '</div>' +
+      '</div>'
+    );
+  }
+
   function renderTileInspectorModal(tileIndex) {
     var tile = BD.TILES[tileIndex];
     var own = runtime.state.ownership[tileIndex];
@@ -3062,6 +3115,7 @@
             : '';
 
         innerHtml =
+          buildOwnerProfileCardHtml(owner) +
           '<div class="loan-card" style="margin:0 0 10px;">' +
           '<div><strong>' +
           tier.icon +
@@ -3243,7 +3297,7 @@
       else if (tile.subtype === 'tadilat') ruleDesc = 'En değerli dükkanını 1 tur kapat veya %15 bakım ücreti öde.';
     } else if (tile.type === 'toptanci') {
       tagText = 'Toptancı Fırsat';
-      ruleDesc = 'Tahtadaki istediğin herhangi bir kareye ışınlan! (Başlangıçtan geçmiş sayılmaz.)';
+      ruleDesc = 'Başlangıç, Toptancı ve Müşteri Akını dışındaki istediğin herhangi bir kareye ışınlan! (Başlangıçtan geçmiş sayılmaz.)';
     } else if (tile.type === 'event') {
       tagText = 'Şans & Olay Destesi';
       ruleDesc = 'Ortadaki 3D desteden bir sürpriz olay kartı çek!';
@@ -3255,6 +3309,7 @@
 
     openModalHtml(
       buildSpecialTileBannerHtml(tile, specSub, tagText) +
+        (own && owner ? buildOwnerProfileCardHtml(owner) : '') +
         '<p style="line-height:1.55;color:#e2e8f0;margin:4px 0 0;">' +
         escapeHtml(ruleDesc) +
         '</p>' +

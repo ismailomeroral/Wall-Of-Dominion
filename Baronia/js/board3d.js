@@ -1485,7 +1485,7 @@
     this.teleportTargets = {};
     if (state.phase === 'CHOOSE_TELEPORT' && current) {
       for (var t = 1; t < BD.TILES.length; t++) {
-        if (t !== current.pos && BD.TILES[t].type !== 'toptanci') {
+        if (t !== current.pos && BD.TILES[t].type !== 'toptanci' && BD.TILES[t].subtype !== 'musteri_akini') {
           this.teleportTargets[t] = true;
         }
       }
@@ -1536,25 +1536,37 @@
     var localZ = -0.36;
 
     if (tr.isCorner) {
-      // Corner monument is tucked at (-0.68, +0.68); pawns occupy inner-right plaza cleanly
+      // Corner monument is tucked at (-0.68, +0.68); up to 8 pawns occupy inner-right plaza cleanly
       var cOffsets = [
-        [0.24, -0.16],
-        [0.64, -0.16],
-        [0.24, 0.34],
-        [0.64, 0.34]
+        [0.14, -0.44],
+        [0.54, -0.44],
+        [0.14, -0.02],
+        [0.54, -0.02],
+        [0.14, 0.4],
+        [0.54, 0.4],
+        [-0.24, -0.44],
+        [-0.24, -0.02]
       ];
-      var picked = cOffsets[slotIndex % 4];
+      var picked = cOffsets[slotIndex % cOffsets.length];
       localX = totalInSlot === 1 ? 0.35 : picked[0];
       localZ = totalInSlot === 1 ? -0.12 : picked[1];
     } else {
-      // Regular tile: spread horizontally along the inner walkway (localZ = -0.36)
+      // Regular tile: 1 row for up to 4 pawns, 2 staggered rows for 5–8 pawns along inner walkway
       if (totalInSlot === 1) {
         localX = 0;
-      } else {
-        var span = Math.min(0.95, (totalInSlot - 1) * 0.34);
+        localZ = -0.36;
+      } else if (totalInSlot <= 4) {
+        var span = Math.min(1.05, (totalInSlot - 1) * 0.34);
         localX = -span / 2 + (slotIndex / (totalInSlot - 1)) * span;
+        localZ = -0.36;
+      } else {
+        var row = slotIndex < 4 ? 0 : 1;
+        var countInRow = row === 0 ? 4 : totalInSlot - 4;
+        var col = row === 0 ? slotIndex : slotIndex - 4;
+        var rowSpan = Math.min(1.08, Math.max(0, countInRow - 1) * 0.34);
+        localX = countInRow === 1 ? 0 : -rowSpan / 2 + (col / (countInRow - 1)) * rowSpan;
+        localZ = row === 0 ? -0.22 : -0.54;
       }
-      localZ = -0.36;
     }
 
     var cos = Math.cos(tr.rotY);

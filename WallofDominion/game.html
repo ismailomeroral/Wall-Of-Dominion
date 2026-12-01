@@ -17990,11 +17990,12 @@
                 multiplayerHostConnections.set(connection.peer, connection);
             }
 
-            // Zaten oyuncu listesinde varsa yeniden bağlanma olarak işle
+            // Zaten oyuncu listesinde varsa yeniden bağlanma veya kanal yükseltmesi olarak işle
             const existingRoster = multiplayerRoster.find(p => p.peerId === peerId);
             if (existingRoster) {
-                existingRoster.connected = true;
                 const existingPlayer = players.find(p => p.peerId === peerId);
+                const wasDisconnected = existingRoster.connected === false || existingPlayer?.connected === false;
+                existingRoster.connected = true;
                 if (existingPlayer && existingPlayer.connected === false) {
                     existingPlayer.connected = true;
                     addLog(`🔌 <b>${escapeLateJoinHtml(existingPlayer.name)}</b> yeniden oyuna bağlandı.`);
@@ -18018,7 +18019,9 @@
                         preview: captureMultiplayerMapPreview()
                     }, connection);
                 }
-                publishLateJoinState(`${existingRoster.name} yeniden bağlandı.`, 'emerald');
+                if (wasDisconnected) {
+                    publishLateJoinState(`${existingRoster.name} yeniden bağlandı.`, 'emerald');
+                }
                 return;
             }
 
@@ -18777,6 +18780,7 @@
                     const acknowledgement = {
                         type: 'GAME_STATE_ACK',
                         sender: multiplayerPeerId,
+                        toPeerId: packet.peerId,
                         version: multiplayerVersion
                     };
                     if (connection) connection.send(acknowledgement);
@@ -18872,6 +18876,7 @@
 
             if (packet.type === 'GAME_STATE_ACK') {
                 if (packet.version < multiplayerVersion) return;
+                if (packet.version === multiplayerVersion && players.length > 0 && !multiplayerAwaitingCommit) return;
                 multiplayerVersion = packet.version;
                 multiplayerAwaitingCommit = false;
                 multiplayerSuppressSync = true;
@@ -18891,6 +18896,7 @@
                     multiplayerLateJoinRetryTimer = null;
                 }
                 if (packet.version < multiplayerVersion) return;
+                if (packet.version === multiplayerVersion && players.length > 0 && !multiplayerAwaitingCommit) return;
                 multiplayerVersion = packet.version;
                 multiplayerAwaitingCommit = false;
                 applyMultiplayerSnapshot(packet.snapshot);

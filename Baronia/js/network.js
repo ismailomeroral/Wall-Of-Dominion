@@ -323,7 +323,7 @@
         existing = null;
       }
 
-      if (!existing && this.players.length >= 4) {
+      if (!existing && this.players.length >= 8) {
         conn.send({ type: 'ROOM_FULL' });
         setTimeout(function () {
           try {
@@ -394,7 +394,7 @@
   };
 
   LobbyHost.prototype.addBot = function (botPlayer) {
-    if (this.players.length >= 4) return false;
+    if (this.players.length >= 8) return false;
     this.players.push(botPlayer);
     this.emitState();
     return true;
@@ -503,7 +503,7 @@
       self.conn.on('data', function (msg) {
         if (self.destroyed || !msg || !msg.type) return;
         if (msg.type === 'ROOM_FULL') {
-          self.onError('Bu oda dolu (en fazla 4 oyuncu).');
+          self.onError('Bu oda dolu (en fazla 8 oyuncu).');
           return;
         }
         if (msg.type === 'ASSIGN_ID' && msg.playerId) {

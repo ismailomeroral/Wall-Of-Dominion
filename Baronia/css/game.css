@@ -114,6 +114,35 @@ body {
   gap: 10px;
 }
 
+.players-hud.compact-hud {
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.players-hud.compact-hud .player-card {
+  flex: 0 1 196px;
+  width: 196px;
+  min-width: 150px;
+  max-width: 210px;
+  padding: 6px 8px;
+  gap: 4px;
+}
+
+.players-hud.compact-hud .player-card-avatar {
+  width: 36px;
+  height: 36px;
+}
+
+.players-hud.compact-hud .player-card-avatar svg {
+  width: 36px;
+  height: 36px;
+}
+
+.players-hud.compact-hud .wallet-pill {
+  padding: 2px 5px;
+  font-size: 0.7rem;
+}
+
 @media (max-width: 780px) {
   .players-hud {
     flex-wrap: wrap;
@@ -1858,6 +1887,77 @@ body {
 .fallback-code-input:focus {
   border-color: var(--gold-main);
 }
+
+/* Tile Inspector Owner Profile Card */
+.tile-owner-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.94) 0%, rgba(7, 11, 20, 0.9) 100%);
+  border: 1.5px solid var(--border-gold);
+  border-radius: 14px;
+  padding: 10px 13px;
+  margin: 0 0 10px;
+}
+
+.tile-owner-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.tile-owner-avatar {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: rgba(7, 11, 20, 0.9);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.tile-owner-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  color: var(--gold-light);
+  text-transform: uppercase;
+}
+
+.tile-owner-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.tile-owner-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 1rem;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.tile-owner-stats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 
 
 

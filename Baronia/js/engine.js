@@ -1810,8 +1810,8 @@
       }
       var targetIdx = Number(action.targetTileIndex);
       var targetTile = BD.TILES[targetIdx];
-      if (!targetTile || targetIdx === 0 || targetIdx === current.pos || targetTile.type === 'toptanci') {
-        return { state: state, error: 'Başlangıç veya Toptancı karesi dışındaki başka bir kare seçmelisin.' };
+      if (!targetTile || targetIdx === 0 || targetIdx === current.pos || targetTile.type === 'toptanci' || targetTile.subtype === 'musteri_akini') {
+        return { state: state, error: 'Başlangıç, Toptancı veya Müşteri Akını karesi dışındaki bir kare seçmelisin.' };
       }
       var prev = current.pos;
       current.pos = targetIdx;
@@ -2244,9 +2244,13 @@
     if (phase === 'CHOOSE_TELEPORT') {
       var bestPlot = null;
       var bestScore = -1;
+      var safeFallback = null;
       for (var t = 1; t < BD.TILES.length; t++) {
         var tl = BD.TILES[t];
-        if (t === player.pos || tl.type === 'toptanci') continue;
+        if (t === player.pos || tl.type === 'toptanci' || tl.subtype === 'musteri_akini') continue;
+        if (safeFallback === null && (tl.type === 'event' || (state.ownership[t] && state.ownership[t].ownerId === player.id))) {
+          safeFallback = t;
+        }
         if (tl.type === 'plot' && !state.ownership[t]) {
           var mult = BD.NEIGHBORHOODS[tl.neighborhoodId].multiplier;
           var minCost = BD.getShopStats('dondurmaci', tl.neighborhoodId).cost;
@@ -2256,7 +2260,10 @@
           }
         }
       }
-      return { type: 'CHOOSE_TELEPORT', targetTileIndex: bestPlot !== null ? bestPlot : 20 };
+      if (bestPlot === null && safeFallback === null) {
+        safeFallback = player.pos === 2 ? 17 : 2;
+      }
+      return { type: 'CHOOSE_TELEPORT', targetTileIndex: bestPlot !== null ? bestPlot : safeFallback };
     }
 
     if (phase === 'TADILAT_CHOICE') {

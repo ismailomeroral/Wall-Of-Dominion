@@ -61,7 +61,17 @@
     toastStack: document.getElementById('toast-stack')
   };
 
-  var BOT_NAMES = ['Boğaz Kurdu', 'Galata Tüccarı', 'Moda Gurmesi', 'Bebek Baronu'];
+  var MAX_PLAYERS = 8;
+  var BOT_NAMES = [
+    'Boğaz Kurdu',
+    'Galata Tüccarı',
+    'Moda Gurmesi',
+    'Bebek Baronu',
+    'Karaköy Kaptanı',
+    'Nişantaşı Veziri',
+    'Üsküdar Efendisi',
+    'Levent Yatırımcısı'
+  ];
 
   function escapeHtml(str) {
     return String(str || '')
@@ -266,12 +276,13 @@
     els.activeRoomCode.textContent = state.roomCode || '-----';
     els.roomRosterList.innerHTML = '';
 
-    for (var i = 0; i < 4; i++) {
+    var visibleSlots = Math.max(4, Math.min(MAX_PLAYERS, state.roster.length + 1));
+    for (var i = 0; i < visibleSlots; i++) {
       var p = state.roster[i];
       if (!p) {
         var empty = document.createElement('div');
         empty.className = 'roster-slot empty-slot';
-        empty.textContent = 'Boş Koltuk — Arkadaşını bekle veya bot ekle';
+        empty.textContent = 'Boş Koltuk (' + (i + 1) + '/' + MAX_PLAYERS + ') — Arkadaşını bekle veya bot ekle';
         els.roomRosterList.appendChild(empty);
         continue;
       }
@@ -323,7 +334,7 @@
     }
 
     var isHost = state.roomRole === 'host';
-    els.btnAddOnlineBot.classList.toggle('hidden', !isHost || state.roster.length >= 4);
+    els.btnAddOnlineBot.classList.toggle('hidden', !isHost || state.roster.length >= MAX_PLAYERS);
     els.btnStartOnlineGame.classList.toggle('hidden', !isHost);
     els.btnToggleReady.classList.toggle('hidden', isHost);
 
@@ -807,14 +818,14 @@
       els.localPlayersList.appendChild(row);
     });
 
-    var full = state.localRoster.length >= 4;
+    var full = state.localRoster.length >= MAX_PLAYERS;
     els.btnLocalAddBot.disabled = full;
     els.btnLocalAddHuman.disabled = full;
     els.btnStartLocalGame.disabled = state.localRoster.length < 2;
   }
 
   function addLocalPlayer(isBot) {
-    if (state.localRoster.length >= 4) return;
+    if (state.localRoster.length >= MAX_PLAYERS) return;
     var idx = state.localRoster.length;
     var av = Avatar.createRandomAvatar(Avatar.OPTIONS.bgColors[idx % Avatar.OPTIONS.bgColors.length]);
     state.localRoster.push({
@@ -925,7 +936,7 @@
     });
 
     els.btnAddOnlineBot.addEventListener('click', function () {
-      if (!state.lobbyClient || state.roomRole !== 'host' || state.roster.length >= 4) return;
+      if (!state.lobbyClient || state.roomRole !== 'host' || state.roster.length >= MAX_PLAYERS) return;
       var idx = state.roster.length;
       state.lobbyClient.addBot({
         id: 'bot-' + Date.now() + '-' + idx,
