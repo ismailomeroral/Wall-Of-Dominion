@@ -13,14 +13,28 @@
       '#8b5cf6',
       '#ec4899',
       '#06b6d4',
-      '#f97316'
+      '#f97316',
+      '#a3e635',
+      '#facc15',
+      '#f8fafc',
+      '#94a3b8',
+      '#c084fc',
+      '#2dd4bf',
+      '#fb7185',
+      '#60a5fa',
+      '#f43f5e',
+      '#14b8a6',
+      '#a855f7',
+      '#eab308'
     ],
     skinTones: [
       '#fde2c4',
       '#f1c27d',
       '#d99b66',
       '#a56c43',
-      '#6b4226'
+      '#6b4226',
+      '#ffdbac',
+      '#c68642'
     ],
     bodyTypes: [
       { id: 'slim', label: 'Zayıf' },
@@ -36,7 +50,10 @@
       { id: 'beanie', label: 'Fedora Şapka' },
       { id: 'fez', label: 'İstanbul Fesi' },
       { id: 'crown', label: 'Emlak Tacı' },
-      { id: 'bald', label: 'Karizmatik Kel' }
+      { id: 'bald', label: 'Karizmatik Kel' },
+      { id: 'ponytail', label: 'At Kuyruğu' },
+      { id: 'mohawk', label: 'Mohawk' },
+      { id: 'afro', label: 'Afro' }
     ],
     hairColors: [
       '#1e293b',
@@ -44,7 +61,10 @@
       '#92400e',
       '#d97706',
       '#dc2626',
-      '#94a3b8'
+      '#94a3b8',
+      '#000000',
+      '#d4a373',
+      '#e5e7eb'
     ],
     eyeStyles: [
       { id: 'normal', label: 'Keskin Bakış' },
@@ -52,14 +72,16 @@
       { id: 'sunglasses', label: 'Patron Gözlüğü' },
       { id: 'glasses', label: 'Altın Çerçeve' },
       { id: 'wink', label: 'Kendinden Emin' },
-      { id: 'star', label: 'Altın Monokl' }
+      { id: 'star', label: 'Altın Monokl' },
+      { id: 'angry', label: 'Kararlı Bakış' }
     ],
     mouthStyles: [
       { id: 'smile', label: 'Özgüvenli Gülüş' },
       { id: 'grin', label: 'Emlakçı Sırıtışı' },
       { id: 'serious', label: 'Ciddi Patron' },
       { id: 'mustache', label: 'Klasik Bıyık' },
-      { id: 'surprised', label: 'Sakallı Patron' }
+      { id: 'surprised', label: 'Sakallı Patron' },
+      { id: 'frown', label: 'Somurtkan' }
     ],
     shirtColors: [
       '#0f172a',
@@ -67,9 +89,59 @@
       '#7f1d1d',
       '#1e3a8a',
       '#064e3b',
-      '#4c1d95'
+      '#4c1d95',
+      '#f1f5f9',
+      '#0e7490',
+      '#be185d',
+      '#a16207',
+      '#475569',
+      '#6b21a8',
+      '#db2777',
+      '#059669',
+      '#ea580c',
+      '#2563eb'
     ]
   };
+
+  // Called only for NEW matches. Stable roster order breaks ties; saved states never recolor.
+  function assignPlayerColors(players) {
+    var palette = OPTIONS.bgColors;
+    var preferred = (players || []).map(function (p, i) {
+      p = p || {};
+      var color = isValidHex(p.color) ? p.color : p.avatar && p.avatar.bgColor;
+      return isValidHex(color) ? color.toLowerCase() : palette[i % palette.length];
+    });
+    var reserved = new Set(preferred);
+    var used = new Set();
+    var counts = {};
+    return preferred.map(function (color) {
+      if (used.has(color)) {
+        // Do not steal a later player's distinct selection. Maximize RGB separation
+        // among the remaining curated colors, with palette order breaking equal scores.
+        var candidates = palette.filter(function (c) { return !used.has(c) && !reserved.has(c); });
+        if (candidates.length) {
+          var bestDistance = -1;
+          candidates.forEach(function (candidate) {
+            var rgb = hexToRgb(candidate);
+            var distance = Infinity;
+            used.forEach(function (other) {
+              var o = hexToRgb(other);
+              distance = Math.min(distance, Math.pow(rgb.r - o.r, 2) + Math.pow(rgb.g - o.g, 2) + Math.pow(rgb.b - o.b, 2));
+            });
+            if (distance > bestDistance) { bestDistance = distance; color = candidate; }
+          });
+        } else {
+          // Finite, deterministic, balanced reuse beyond the palette; names remain identifiers.
+          color = palette.reduce(function (best, c) {
+            return (counts[c] || 0) < (counts[best] || 0) ? c : best;
+          }, palette[0]);
+        }
+      }
+      used.add(color);
+      counts[color] = (counts[color] || 0) + 1;
+      return color;
+    });
+  }
 
   function isValidHex(val) {
     return typeof val === 'string' && /^#[0-9a-fA-F]{6}$/.test(val);
@@ -273,6 +345,25 @@
           '<path d="M35 28 L39 12 L47 20 L54 9 L61 20 L69 12 L70 28 Z" fill="url(#' + uid + '-gold)" stroke="#92400e" stroke-width="1.3" stroke-linejoin="round"/>' +
           '<circle cx="54" cy="20" r="2.3" fill="#ef4444"/>'
         );
+      case 'ponytail':
+        return (
+          '<path d="M32 29 C20 27, 16 37, 24 43 C18 49, 16 56, 18 61 C20 68, 27 66, 32 60 C37 53, 38 47, 33 42 C30 38, 33 34, 41 32 Z" fill="url(#' + uid + '-hair)"/>' +
+          '<path d="M28 45 C27 29, 39 19, 54 19 C69 19, 77 28, 75 39 C65 34, 45 32, 32 46 L30 51 Z" fill="url(#' + uid + '-hair)"/>' +
+          '<circle cx="29" cy="39" r="2.3" fill="' + dark + '"/>' +
+          '<path d="M37 28 Q53 22 68 30" stroke="' + light + '" stroke-width="2" fill="none" opacity="0.65" stroke-linecap="round"/>'
+        );
+      case 'mohawk':
+        return (
+          '<path d="M29 48 C27 34, 34 27, 44 25 L43 17 Q48 19 51 9 Q56 18 61 8 Q65 19 70 15 L68 29 C61 26, 47 28, 34 44 L31 50 Z" fill="url(#' + uid + '-hair)"/>' +
+          '<path d="M48 20 L53 12 M59 20 L62 13" stroke="' + light + '" stroke-width="1.8" fill="none" opacity="0.65" stroke-linecap="round"/>'
+        );
+      case 'afro':
+        return (
+          '<path d="M27 48 C22 43, 24 35, 29 32 C27 24, 35 19, 41 21 C46 14, 56 15, 60 20 C69 17, 76 24, 73 31 C80 36, 77 45, 72 49 L68 44 C68 32, 43 29, 32 45 Z" fill="url(#' + uid + '-hair)"/>' +
+          '<circle cx="34" cy="29" r="5" fill="' + light + '" opacity="0.55"/>' +
+          '<circle cx="48" cy="23" r="5" fill="' + light + '" opacity="0.45"/>' +
+          '<circle cx="63" cy="27" r="5" fill="' + dark + '" opacity="0.5"/>'
+        );
       case 'bald':
       default:
         return (
@@ -319,6 +410,12 @@
           '<circle cx="65" cy="48" r="7" fill="rgba(251,191,36,0.14)" stroke="#fbbf24" stroke-width="2"/>' +
           '<path d="M71 52 Q74 64 70 74" stroke="#fbbf24" stroke-width="1.2" fill="none" stroke-dasharray="2 1.5"/>'
         );
+      case 'angry':
+        return (
+          '<path d="M39 43 L52 47 M60 47 L71 42" stroke="#1e293b" stroke-width="2.6" fill="none" stroke-linecap="round"/>' +
+          '<circle cx="46" cy="49" r="3" fill="#0f172a"/>' +
+          '<circle cx="65" cy="49" r="2.8" fill="#0f172a"/>'
+        );
       case 'normal':
       default:
         return (
@@ -338,6 +435,8 @@
         return '<path d="M48 59 Q58 67 66 58 Z" fill="#ffffff" stroke="#1e293b" stroke-width="1.6" stroke-linejoin="round"/>';
       case 'serious':
         return '<path d="M50 61 Q58 60 65 61" stroke="#1e293b" stroke-width="2.4" fill="none" stroke-linecap="round"/>';
+      case 'frown':
+        return '<path d="M49 64 Q58 57 66 64" stroke="#1e293b" stroke-width="2.5" fill="none" stroke-linecap="round"/>';
       case 'mustache':
         return (
           '<path d="M44 59 Q51 54 58 58 Q64 54 70 58 Q64 61 58 59 Q51 62 44 59 Z" fill="' +
@@ -434,6 +533,7 @@
 
   CM.Avatar = {
     OPTIONS: OPTIONS,
+    assignPlayerColors: assignPlayerColors,
     sanitizeAvatar: sanitizeAvatar,
     createDefaultAvatar: createDefaultAvatar,
     createRandomAvatar: createRandomAvatar,

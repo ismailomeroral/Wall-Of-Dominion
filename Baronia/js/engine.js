@@ -7,6 +7,11 @@
     BD = require('./boardData.js');
   }
 
+  var Avatar = CM.Avatar;
+  if (!Avatar && typeof require === 'function') {
+    Avatar = require('./avatar.js');
+  }
+
   function cloneState(obj) {
     return JSON.parse(JSON.stringify(obj));
   }
@@ -44,12 +49,13 @@
 
   function createGameState(playersConfig, options) {
     var opts = options || {};
+    var colors = Avatar.assignPlayerColors(playersConfig);
     var players = (playersConfig || []).map(function (p, idx) {
       return {
         id: String(p.id || 'p' + (idx + 1)),
         name: String(p.name || 'Oyuncu ' + (idx + 1)).slice(0, 20),
         avatar: p.avatar || null,
-        color: p.color || (p.avatar && p.avatar.bgColor) || '#ef4444',
+        color: colors[idx],
         isBot: Boolean(p.isBot),
         cash: BD.STARTING_CASH,
         bank: BD.STARTING_BANK,

@@ -1732,6 +1732,8 @@
     });
 
     dom.addEventListener('pointerdown', function (e) {
+      if (e.isPrimary === false || drag.active) return;
+      drag.pointerId = e.pointerId;
       drag.active = true;
       drag.mode = e.button === 2 || e.shiftKey ? 'orbit' : 'pan';
       drag.startX = e.clientX;
@@ -1744,6 +1746,7 @@
     global.addEventListener('pointermove', function (e) {
       var rect = dom.getBoundingClientRect();
       if (drag.active) {
+        if (e.pointerId !== drag.pointerId) return;
         var dx = e.clientX - drag.lastX;
         var dy = e.clientY - drag.lastY;
         drag.moved += Math.hypot(dx, dy);
@@ -1771,13 +1774,17 @@
         self.hoveredEventDeck = deckHits.length > 0;
         var hits = raycaster.intersectObjects(self.tileMeshes, false);
         self.hoveredTile = !self.hoveredEventDeck && hits.length > 0 ? hits[0].object.userData.tileIndex : null;
-        dom.style.cursor = self.hoveredEventDeck || self.hoveredTile !== null ? 'pointer' : 'grab';
+        var overDie = self.dieMesh && raycaster.intersectObject(self.dieMesh, false).length > 0;
+        dom.style.cursor = overDie
+          ? (self.callbacks.canRollDie && self.callbacks.canRollDie() ? 'pointer' : 'not-allowed')
+          : (self.hoveredEventDeck || self.hoveredTile !== null ? 'pointer' : 'grab');
       }
     });
 
     global.addEventListener('pointerup', function (e) {
-      if (!drag.active) return;
-      var wasClick = drag.moved < 6 && e.button === 0;
+      if (!drag.active || e.pointerId !== drag.pointerId) return;
+      var wasClick = drag.moved < 6 && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 6 &&
+        e.button === 0 && drag.mode === 'pan' && e.target === dom;
       drag.active = false;
       if (wasClick) {
         var rect = dom.getBoundingClientRect();
@@ -1785,6 +1792,10 @@
         pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
         raycaster.setFromCamera(pointer, self.camera);
         var deckHits = self.eventDeckMeshes.length ? raycaster.intersectObjects(self.eventDeckMeshes, false) : [];
+        if (self.dieMesh && raycaster.intersectObject(self.dieMesh, false).length > 0) {
+          if (self.callbacks.onDieClick) self.callbacks.onDieClick();
+          return;
+        }
         if (deckHits.length > 0 && self.callbacks.onEventDeckClick) {
           self.callbacks.onEventDeckClick();
           return;
@@ -1795,6 +1806,11 @@
         }
       }
     });
+
+    global.addEventListener('pointercancel', function (e) {
+      if (e.pointerId === drag.pointerId) drag.active = false;
+    });
+    global.addEventListener('blur', function () { drag.active = false; });
 
     dom.addEventListener(
       'wheel',

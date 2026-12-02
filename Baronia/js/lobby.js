@@ -13,6 +13,8 @@
     nameInput: document.getElementById('player-name-input'),
     btnRandomAvatar: document.getElementById('btn-random-avatar'),
     pickerBg: document.getElementById('picker-bg'),
+    pickerCostume: document.getElementById('picker-costume'),
+    btnSaveCostume: document.getElementById('btn-save-costume'),
     pickerSkin: document.getElementById('picker-skin'),
     pickerBody: document.getElementById('picker-body'),
     pickerHair: document.getElementById('picker-hair'),
@@ -106,12 +108,32 @@
       var raw = localStorage.getItem(STORAGE_PROFILE_KEY);
       if (raw) {
         var parsed = JSON.parse(raw);
+        var savedAvatar = parsed.avatar && typeof parsed.avatar === 'object' ? parsed.avatar : {};
+        var removedStyleSelected = savedAvatar.eyeStyle === 'sleepy' || savedAvatar.mouthStyle === 'laugh';
+        var avatar = Avatar.sanitizeAvatar(savedAvatar);
+        if (removedStyleSelected) {
+          if (savedAvatar.eyeStyle === 'sleepy') avatar.eyeStyle = 'normal';
+          if (savedAvatar.mouthStyle === 'laugh') avatar.mouthStyle = 'smile';
+          avatar.hairStyle = 'ponytail';
+        }
         var loaded = {
           playerId: parsed.playerId || 'p-' + Math.random().toString(36).slice(2, 9),
           name: (parsed.name || 'Patron').slice(0, 18),
-          avatar: Avatar.sanitizeAvatar(parsed.avatar)
+          avatar: avatar,
+          savedCostumes: Array.isArray(parsed.savedCostumes)
+            ? parsed.savedCostumes.filter(function (costume) {
+              return costume && typeof costume.id === 'string' &&
+                typeof costume.name === 'string' && costume.avatar;
+            }).map(function (costume) {
+              return {
+                id: costume.id,
+                name: costume.name.slice(0, 24),
+                avatar: Avatar.sanitizeAvatar(costume.avatar)
+              };
+            })
+            : []
         };
-        if (!parsed.playerId) saveProfile(loaded);
+        if (!parsed.playerId || removedStyleSelected) saveProfile(loaded);
         return loaded;
       }
     } catch (e) {
@@ -120,7 +142,8 @@
     var fresh = {
       playerId: 'p-' + Math.random().toString(36).slice(2, 9),
       name: 'Patron',
-      avatar: Avatar.createDefaultAvatar(0)
+      avatar: Avatar.createDefaultAvatar(0),
+      savedCostumes: []
     };
     saveProfile(fresh);
     return fresh;
@@ -129,8 +152,9 @@
   function saveProfile(profile) {
     try {
       localStorage.setItem(STORAGE_PROFILE_KEY, JSON.stringify(profile));
+      return true;
     } catch (e) {
-      // ignore
+      return false;
     }
   }
 
@@ -170,7 +194,9 @@
 
   function renderAvatarBuilder() {
     els.nameInput.value = state.profile.name;
-    els.avatarPreview.innerHTML = Avatar.renderAvatarSVG(state.profile.avatar, 114);
+    els.avatarPreview.innerHTML = Avatar.renderAvatarSVG(state.profile.avatar, 94);
+
+    renderCostumePresets();
 
     renderSwatches(els.pickerBg, Avatar.OPTIONS.bgColors, state.profile.avatar.bgColor, function (val) {
       updateProfileAvatar({ bgColor: val });
@@ -198,6 +224,95 @@
     });
   }
 
+  function renderCostumePresets() {
+    els.pickerCostume.innerHTML = '';
+    if (!state.profile.savedCostumes.length) {
+      var empty = document.createElement('span');
+      empty.className = 'saved-costume-empty';
+      empty.textContent = 'Henüz kayıtlı kostüm yok.';
+      els.pickerCostume.appendChild(empty);
+      return;
+    }
+
+    state.profile.savedCostumes.forEach(function (costume) {
+      var item = document.createElement('div');
+      item.className = 'saved-costume-item';
+
+      var wearButton = document.createElement('button');
+      wearButton.type = 'button';
+      wearButton.className = 'saved-costume-btn';
+      wearButton.setAttribute('aria-label', costume.name + ' kostümünü giy');
+      wearButton.setAttribute('aria-pressed', String(
+        Object.keys(costume.avatar).every(function (key) {
+          return key === 'bgColor' || state.profile.avatar[key] === costume.avatar[key];
+        })
+      ));
+      wearButton.innerHTML = '<span class="saved-costume-avatar" aria-hidden="true">' +
+        Avatar.renderAvatarSVG(Avatar.sanitizeAvatar(Object.assign(
+          {},
+          state.profile.avatar,
+          costume.avatar,
+          { bgColor: state.profile.avatar.bgColor }
+        )), 40) +
+        '</span><span class="saved-costume-name">' + escapeHtml(costume.name) + '</span>';
+      wearButton.addEventListener('click', function () {
+        state.profile.avatar = Avatar.sanitizeAvatar(Object.assign(
+          {},
+          state.profile.avatar,
+          costume.avatar,
+          { bgColor: state.profile.avatar.bgColor }
+        ));
+        syncProfileChanges();
+      });
+
+      var deleteButton = document.createElement('button');
+      deleteButton.type = 'button';
+      deleteButton.className = 'saved-costume-delete';
+      deleteButton.textContent = '×';
+      deleteButton.setAttribute('aria-label', costume.name + ' kostümünü sil');
+      deleteButton.addEventListener('click', function () {
+        var savedCostumes = state.profile.savedCostumes;
+        state.profile.savedCostumes = state.profile.savedCostumes.filter(function (saved) {
+          return saved.id !== costume.id;
+        });
+        if (!saveProfile(state.profile)) {
+          state.profile.savedCostumes = savedCostumes;
+          showToast('Kostüm silinemedi; tarayıcı depolama alanı kullanılamıyor.', 'error');
+          return;
+        }
+        renderCostumePresets();
+      });
+
+      item.appendChild(wearButton);
+      item.appendChild(deleteButton);
+      els.pickerCostume.appendChild(item);
+    });
+  }
+
+  function saveCurrentCostume() {
+    var defaultName = 'Kostüm ' + (state.profile.savedCostumes.length + 1);
+    var name = global.prompt('Kostüme bir isim ver:', defaultName);
+    if (name === null) return;
+    name = name.trim().slice(0, 24);
+    if (!name) {
+      showToast('Kostüm adı boş olamaz.', 'error');
+      return;
+    }
+
+    state.profile.savedCostumes.push({
+      id: 'costume-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+      name: name,
+      avatar: Avatar.sanitizeAvatar(state.profile.avatar)
+    });
+    if (!saveProfile(state.profile)) {
+      state.profile.savedCostumes.pop();
+      showToast('Kostüm kaydedilemedi; tarayıcı depolama alanı kullanılamıyor.', 'error');
+      return;
+    }
+    renderCostumePresets();
+    showToast('"' + name + '" kostümü kaydedildi.', 'success');
+  }
+
   function renderSwatches(container, colors, activeColor, onSelect) {
     container.innerHTML = '';
     colors.forEach(function (hex) {
@@ -206,6 +321,8 @@
       btn.className = 'swatch-btn' + (hex.toLowerCase() === activeColor.toLowerCase() ? ' active' : '');
       btn.style.backgroundColor = hex;
       btn.title = hex;
+      btn.setAttribute('aria-label', 'Renk ' + hex);
+      btn.setAttribute('aria-pressed', String(hex.toLowerCase() === activeColor.toLowerCase()));
       btn.addEventListener('click', function () {
         onSelect(hex);
       });
@@ -220,6 +337,7 @@
       btn.type = 'button';
       btn.className = 'chip-btn' + (item.id === activeId ? ' active' : '');
       btn.textContent = item.label;
+      btn.setAttribute('aria-pressed', String(item.id === activeId));
       btn.addEventListener('click', function () {
         onSelect(item.id);
       });
@@ -859,6 +977,8 @@
       state.profile.avatar = Avatar.createRandomAvatar();
       syncProfileChanges();
     });
+
+    els.btnSaveCostume.addEventListener('click', saveCurrentCostume);
 
     els.modeTabsWrap.querySelectorAll('.mode-tab').forEach(function (btn) {
       btn.addEventListener('click', function () {

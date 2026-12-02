@@ -315,7 +315,9 @@
     if (Board3D && Board3D.Board3DView) {
       runtime.board3d = new Board3D.Board3DView(els.board3dRoot, {
         onTileClick: onBoardTileClick,
-        onEventDeckClick: on3DEventDeckClick
+        onEventDeckClick: on3DEventDeckClick,
+        onDieClick: triggerRollDie,
+        canRollDie: canRollDie
       });
     }
   }
@@ -331,6 +333,30 @@
   function canLocalUserControlCurrentTurn() {
     if (!runtime.state || runtime.isAnimating || runtime.activeEventCardModal) return false;
     return isLocalUserActiveInState(runtime.state);
+  }
+
+  function canRollDie() {
+    return Boolean(runtime.state && runtime.state.phase === 'PRE_ROLL' &&
+      canLocalUserControlCurrentTurn() && !runtime.actionInFlight &&
+      !runtime.manualModal && !runtime.seatRequiredInfo &&
+      !(runtime.session.mode === 'online' && !runtime.session.isHost &&
+        (runtime.isDisconnected || !runtime.netGuest || !runtime.netGuest.connected)));
+  }
+
+  function triggerRollDie() {
+    if (!canRollDie()) return;
+    sendPlayerAction({ type: 'ROLL_DICE' });
+  }
+
+  function updateRollControls() {
+    var allowed = canRollDie();
+    els.die1.disabled = !allowed;
+    var value = runtime.state ? runtime.state.lastDie || runtime.state.lastDiceTotal || 1 : null;
+    var label = (allowed ? 'Zar At' : 'Şu an zar atılamaz') + (value ? ' — Son zar: ' + value : '');
+    els.die1.setAttribute('aria-label', label);
+    els.die1.title = label;
+    var rollBtn = document.getElementById('btn-roll-dice');
+    if (rollBtn) rollBtn.disabled = !allowed;
   }
 
   function clearActionInFlight() {
@@ -1444,6 +1470,8 @@
         (p.bankrupt ? ' is-bankrupt' : '') +
         (isRemoteOffline ? ' is-offline' : '');
       card.setAttribute('data-player-id', p.id);
+      card.style.borderLeft = '4px solid ' + p.color;
+      card.title = 'Piyon rengi: ' + p.color;
 
       var badges = '';
       if (p.isBot) badges += '<span class="pill pill-blue" style="padding:1px 6px;font-size:0.64rem;">Bot</span>';
@@ -1506,6 +1534,7 @@
   }
 
   function renderCommandDock() {
+    updateRollControls();
     var st = runtime.state;
     var current = Engine.getActiveDecisionPlayer(st);
     var canAct = canLocalUserControlCurrentTurn();
@@ -1558,11 +1587,10 @@
         var rollBtn = document.createElement('button');
         rollBtn.type = 'button';
         rollBtn.className = 'btn btn-primary btn-lg';
-        rollBtn.disabled = Boolean(runtime.actionInFlight);
+        rollBtn.id = 'btn-roll-dice';
+        rollBtn.disabled = !canRollDie();
         rollBtn.textContent = runtime.actionInFlight ? '🎲 Gönderiliyor...' : '🎲 Zar At';
-        rollBtn.addEventListener('click', function () {
-          sendPlayerAction({ type: 'ROLL_DICE' });
-        });
+        rollBtn.addEventListener('click', triggerRollDie);
         els.centerActionRow.appendChild(rollBtn);
         appendOnSiteUpgradeBtnIfReady();
       } else if (st.phase === 'DRAW_EVENT_CARD') {
@@ -1678,6 +1706,7 @@
   }
 
   function renderActiveModal() {
+    updateRollControls();
     if (runtime.seatRequiredInfo) {
       renderSeatClaimModal(runtime.seatRequiredInfo);
       return;
@@ -3352,6 +3381,7 @@
   }
 
   function updateReconnectBanner() {
+    updateRollControls();
     if (!els.reconnectBanner) return;
     if (runtime.isDisconnected && runtime.session && runtime.session.mode === 'online') {
       els.reconnectBannerMsg.textContent =
@@ -3881,6 +3911,9 @@
   }
 
   function bindGlobalUi() {
+    // Native button activation covers click, tap, Enter and Space without duplicate touch handlers.
+    els.die1.addEventListener('click', triggerRollDie);
+
     if (els.roomBadge) {
       els.roomBadge.addEventListener('click', copyRoomRejoinInfo);
     }

@@ -6,7 +6,7 @@
   <title>BARONIA — 3D Oyun Tahtası</title>
   <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
   <link rel="stylesheet" href="css/style.css">
-  <link rel="stylesheet" href="css/game.css">
+  <link rel="stylesheet" href="css/game.css?v=avatar-polish-1">
 </head>
 <body>
   <!-- Full-Viewport Interactive 3D Board -->
@@ -75,7 +75,7 @@
         <div id="floating-money-pop" class="floating-money-pop hidden"></div>
 
         <div class="command-dock glass-panel hud-interactive">
-          <div id="die-1" class="die-badge" title="Tek Zar (1–6)">🎲</div>
+          <button type="button" id="die-1" class="die-badge" disabled aria-label="Zar At" aria-describedby="center-status-box" title="Zar At (1–6)">🎲</button>
           <div class="dock-info">
             <div id="center-turn-caption" class="dock-turn-title">Sıra yükleniyor...</div>
             <div id="center-status-box" class="dock-status-sub">3D Boğaz Baronu tahtası hazırlanıyor...</div>
@@ -112,11 +112,11 @@
   <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script src="js/sfx.js"></script>
-  <script src="js/avatar.js"></script>
+  <script src="js/avatar.js?v=avatar-options-4"></script>
   <script src="js/boardData.js"></script>
-  <script src="js/engine.js"></script>
+  <script src="js/engine.js?v=avatar-polish-1"></script>
   <script src="js/network.js"></script>
-  <script src="js/board3d.js"></script>
-  <script src="js/game.js"></script>
+  <script src="js/board3d.js?v=avatar-polish-1"></script>
+  <script src="js/game.js?v=avatar-polish-1"></script>
 </body>
 </html>

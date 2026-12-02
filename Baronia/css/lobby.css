@@ -70,11 +70,23 @@
   .lobby-grid {
     grid-template-columns: 1fr;
   }
+
+  .profile-panel {
+    max-height: none;
+    overflow: visible;
+  }
 }
 
 .panel-card {
   border-radius: var(--radius-lg);
   padding: 24px;
+}
+
+.profile-panel {
+  max-height: min(560px, calc(100vh - 180px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
 .panel-title {
@@ -92,19 +104,23 @@
 
 /* Tycoon Avatar Studio */
 .avatar-stage {
+  position: sticky;
+  top: 0;
+  z-index: 4;
   display: flex;
   align-items: center;
-  gap: 20px;
-  background: radial-gradient(circle at 22% 50%, rgba(251, 191, 36, 0.1) 0%, rgba(7, 11, 20, 0.85) 70%);
+  gap: 14px;
+  background: radial-gradient(circle at 22% 50%, rgba(251, 191, 36, 0.1) 0%, rgba(7, 11, 20, 0.96) 70%);
   border: 1px solid var(--border-gold);
   border-radius: var(--radius-md);
-  padding: 16px;
-  margin-bottom: 18px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.35);
 }
 
 .avatar-preview-box {
-  width: 118px;
-  height: 118px;
+  width: 96px;
+  height: 96px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -149,15 +165,35 @@
   margin-bottom: 14px;
 }
 
+.customizer-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 9px 12px;
+}
+
+.customizer-grid .customizer-group {
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.customizer-grid .customizer-group-wide {
+  grid-column: 1 / -1;
+}
+
+.customizer-grid .field-label {
+  margin-bottom: 5px;
+}
+
 .swatch-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
 
 .swatch-btn {
-  width: 30px;
-  height: 30px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.25);
   opacity: 0.72;
@@ -180,7 +216,7 @@
 .chip-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: 5px;
 }
 
 .chip-btn {
@@ -188,8 +224,8 @@
   border: 1px solid var(--border-slate);
   border-radius: 9px;
   color: var(--text-soft);
-  padding: 6px 11px;
-  font-size: 0.78rem;
+  padding: 5px 8px;
+  font-size: 0.7rem;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.14s ease;
@@ -412,6 +448,12 @@
   }
 }
 
+@media (max-width: 520px) {
+  .customizer-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .feature-mini {
   border-radius: 14px;
   padding: 14px;
@@ -605,3 +647,84 @@
   margin-bottom: 12px;
 }
 
+
+
+.saved-costume-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.saved-costume-heading .field-label { margin-bottom: 7px; }
+.panel-card:first-child > .customizer-group { margin-bottom: 9px; }
+.saved-costume-list {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 2px 8px;
+}
+.saved-costume-item {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid var(--border-slate);
+  border-radius: 12px;
+  background: rgba(7, 11, 20, 0.65);
+}
+.saved-costume-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 180px;
+  padding: 2px;
+  border: 0;
+  color: var(--text-main);
+  background: transparent;
+  cursor: pointer;
+}
+.saved-costume-btn[aria-pressed="true"] { color: var(--gold-light); }
+.saved-costume-avatar { flex: 0 0 auto; }
+.saved-costume-avatar svg { display: block; }
+.saved-costume-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+.saved-costume-delete {
+  width: 25px;
+  height: 25px;
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 7px;
+  color: var(--text-muted);
+  background: transparent;
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.saved-costume-delete:hover { color: #fca5a5; background: rgba(239, 68, 68, 0.14); }
+.saved-costume-empty {
+  padding: 6px 0;
+  color: var(--text-soft);
+  font-size: 0.8rem;
+}
+.saved-costume-btn:focus-visible,
+.saved-costume-delete:focus-visible {
+  outline: 3px solid var(--gold-light);
+  outline-offset: 2px;
+}
+.costume-hint {
+  margin: 5px 0 0;
+  font-size: 0.7rem;
+  line-height: 1.35;
+  color: var(--text-soft);
+}
+.swatch-btn:focus-visible,
+.chip-btn:focus-visible {
+  outline: 3px solid var(--gold-light);
+  outline-offset: 4px;
+}
