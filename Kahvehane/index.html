@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1a0f0a">
+  <title>Kahvehane — Son Kart</title>
+  <meta name="description" content="Kahvehane: arkadaşlarınla ya da botlarla oynayabileceğin 2.5D kart oyunu. Seri at, cezayı sektir, blöf yap, son kartta masaya vur!">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- ============ ANA EKRAN ============ -->
+  <section id="screen-home" class="screen active">
+    <header class="brand">
+      <img src="assets/icon.svg" alt="" class="brand-icon">
+      <div class="brand-text">
+        <h1>KAHVEHANE</h1>
+        <p>Masaya otur, kartını at, son kartta masaya vur.</p>
+      </div>
+      <a class="back-link" href="../">← Oyun Merkezi</a>
+    </header>
+
+    <div class="home-grid">
+      <div class="panel stage-panel">
+        <div class="panel-title"><span>Senin Karakterin</span><button class="ghost small" id="btn-random" type="button">🎲 Rastgele</button></div>
+        <canvas id="stage" aria-label="Avatar önizlemesi"></canvas>
+        <label class="field">
+          <span>Masadaki adın</span>
+          <input id="name" maxlength="18" placeholder="Örn. Çaycı Rıza" autocomplete="off">
+        </label>
+        <p class="hint">Karakterine tıkla, tepki versin. Değişiklikler otomatik kaydedilir.</p>
+      </div>
+
+      <div class="panel editor-panel">
+        <nav class="tabs" id="tabs" role="tablist"></nav>
+        <div id="editor" class="editor"></div>
+      </div>
+
+      <div class="panel play-panel">
+        <div class="panel-title"><span>Masaya Otur</span></div>
+        <div class="mode-card">
+          <h3>🤖 Botlara karşı</h3>
+          <p>Kahvehanenin müdavimleriyle hemen bir el çevir.</p>
+          <div class="row">
+            <label class="select-label">Masada
+              <select id="bot-count">
+                <option value="2">2 kişi</option><option value="3">3 kişi</option><option value="4" selected>4 kişi</option><option value="5">5 kişi</option><option value="6">6 kişi</option>
+              </select>
+            </label>
+            <button class="primary" id="btn-bots" type="button">Oyuna Başla</button>
+          </div>
+        </div>
+        <div class="mode-card">
+          <h3>🌐 Arkadaşlarla online</h3>
+          <p>Oda kur, kodu ya da linki paylaş. Boş koltuklara bot oturtabilirsin.</p>
+          <button class="gold" id="btn-host" type="button">✨ Oda Kur</button>
+          <div class="row join-row">
+            <input id="join-code" maxlength="8" placeholder="ODA KODU" autocomplete="off" aria-label="Oda kodu">
+            <button class="secondary" id="btn-join" type="button">Katıl</button>
+          </div>
+        </div>
+        <details class="rules-box" id="rules-box">
+          <summary>⚙️ Masa kuralları</summary>
+          <div id="rules-form" class="rules-form"></div>
+        </details>
+        <button class="link" id="btn-help" type="button">📜 Nasıl oynanır?</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ LOBİ ============ -->
+  <section id="screen-lobby" class="screen">
+    <div class="lobby-wrap">
+      <div class="panel lobby-panel">
+        <div class="lobby-head">
+          <div>
+            <div class="eyebrow">ODA KODU</div>
+            <div class="room-code" id="room-code">—</div>
+          </div>
+          <div class="lobby-share">
+            <button class="secondary" id="btn-copy-code" type="button">📋 Kodu kopyala</button>
+            <button class="secondary" id="btn-copy-link" type="button">🔗 Davet linki</button>
+          </div>
+        </div>
+        <div class="lobby-status" id="lobby-status">Bağlanıyor…</div>
+        <div class="seats" id="lobby-seats"></div>
+        <div class="lobby-host-tools" id="lobby-host-tools">
+          <button class="secondary" id="btn-add-bot" type="button">🤖 Bot ekle</button>
+          <details class="rules-box inline"><summary>⚙️ Kurallar</summary><div id="lobby-rules" class="rules-form"></div></details>
+        </div>
+        <div class="lobby-actions">
+          <button class="ghost" id="btn-leave-lobby" type="button">← Ayrıl</button>
+          <button class="primary big" id="btn-start" type="button">Masayı Başlat</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ OYUN ============ -->
+  <section id="screen-game" class="screen">
+    <canvas id="scene"></canvas>
+    <div class="hud-top">
+      <div class="hud-left">
+        <span class="hud-brand">KAHVEHANE</span>
+        <span class="chip" id="hud-mode">Yerel</span>
+        <span class="chip" id="hud-round">El 1</span>
+      </div>
+      <div class="status" id="status"><span class="dot" id="status-dot"></span><span id="status-text">Kartlar dağıtılıyor…</span></div>
+      <div class="hud-right">
+        <button class="icon-btn" id="btn-emote" title="Laf at" type="button">💬</button>
+        <button class="icon-btn" id="btn-score" title="Puan tablosu" type="button">🏆</button>
+        <button class="icon-btn" id="btn-sound" title="Ses" type="button">🔊</button>
+        <button class="icon-btn" id="btn-help2" title="Kurallar" type="button">❔</button>
+        <button class="icon-btn" id="btn-exit" title="Masadan kalk" type="button">🚪</button>
+      </div>
+    </div>
+    <div class="emote-menu hidden" id="emote-menu"></div>
+    <div class="target-banner hidden" id="target-banner">
+      <div class="tb-text">🎯 Cezayı kime atacaksın? Masadan birine tıkla.</div>
+      <div class="tb-chips" id="target-chips"></div>
+      <button class="ghost small" id="btn-cancel-target" type="button">Vazgeç</button>
+    </div>
+    <div class="bottom">
+      <div class="hint-line" id="hint-line"></div>
+      <div class="actions" id="actions"></div>
+      <div class="hand" id="hand"></div>
+      <div class="me-line" id="me-line"></div>
+    </div>
+  </section>
+
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-box" id="modal-box"></div></div>
+  <div id="toast" class="toast"></div>
+</div>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/bot.js"></script>
+<script src="js/host.js"></script>
+<script src="js/avatar.js"></script>
+<script src="js/cards.js"></script>
+<script src="js/sfx.js"></script>
+<script src="js/render.js"></script>
+<script src="js/net.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
