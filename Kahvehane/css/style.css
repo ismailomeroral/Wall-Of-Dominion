@@ -152,9 +152,10 @@ select { background: rgba(0,0,0,.35); color: var(--cream); border: 1px solid rgb
 .actions button { padding: 10px 16px; font-size: 14px; }
 .actions .pulse { animation: pulse 1s infinite; }
 @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(255,143,207,.6); } 50% { box-shadow: 0 0 0 10px rgba(255,143,207,0); } }
-.hand { position: relative; width: 100%; height: var(--hand-h, 170px); }
+.hand { position: relative; width: 100%; height: var(--hand-h, 170px); pointer-events: none !important; }
+.hand .card { pointer-events: auto; }
 .card { position: absolute; bottom: 8px; width: var(--cw, 96px); height: calc(var(--cw, 96px) * 1.5); padding: 0; border-radius: calc(var(--cw, 96px) * .1); background-size: cover; background-position: center; background-color: transparent; box-shadow: 0 6px 14px rgba(0,0,0,.45); transform-origin: 50% 120%; transition: transform .18s ease, filter .18s, box-shadow .18s, opacity .2s; }
-.card.dim { filter: brightness(.62) saturate(.7); }
+.card.dim { filter: brightness(.78) saturate(.55); opacity: .88; }
 .card.playable { box-shadow: 0 0 0 2px rgba(255,214,120,.8), 0 8px 18px rgba(0,0,0,.5); }
 .card.sel { box-shadow: 0 0 0 3px #fff, 0 0 22px rgba(255,214,120,.9), 0 10px 20px rgba(0,0,0,.5); }
 .card .ord { position: absolute; top: -10px; right: -8px; width: 24px; height: 24px; border-radius: 50%; background: var(--gold); color: #2a1608; font-weight: 900; font-size: 13px; display: grid; place-items: center; box-shadow: 0 2px 6px rgba(0,0,0,.5); }

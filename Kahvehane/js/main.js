@@ -244,6 +244,7 @@
       '<p>Amaç elindeki kartları ilk bitiren olmak. Yerdeki kartla <b>aynı renkte</b> ya da <b>aynı sayıda/sembolde</b> bir kart atabilirsin. Uyan kartın yoksa desteden bir kart çek; yine atamıyorsan pas geç. <b>Pas</b> sıradakini atlatır, <b>Ters</b> yönü çevirir, <b>Renk Jokeri</b> rengi seçtirir, <b>+2 / +4</b> ceza verir.</p>' +
       '<div class="help-mech">' + RULE_INFO.map(function (r) { return '<div><b>' + r[1] + ':</b> ' + r[2] + '</div>'; }).join('') + '</div>' +
       '<p><b>Puan:</b> El bitince, kazanan diğerlerinin elindeki kartların puanını alır (sayılar kendi değeri, aksiyonlar 20, jokerler 50).</p>' +
+      '<p><b>Kahvehane:</b> Önündeki çay bardağına (ya da ☕ düğmesine) tıkla, bir yudum al. Bardak bitince ocakçı tepsiyle gelip herkesin çayını tazeler. Yerde dolaşan Van kedisini sevebilir, raftaki radyoyu açıp sazı dinleyebilirsin.</p>' +
       '<p><b>Kısayollar:</b> Karta çift tıklayınca hemen atılır. Desteye tıklayınca kart çekilir. Sektirme ya da hedef seçerken masadaki oyuncuya tıkla.</p>' +
       '<div class="acts"><button class="primary" type="button" onclick="document.getElementById(\'modal\').classList.add(\'hidden\')">Anladım</button></div>';
   }
@@ -537,7 +538,39 @@
 
   GameSession.prototype.emote = function (pid, text) { this.scene.say(pid, text, 2200); };
 
+  // çay: bardak doluysa yudum al, boşsa ocakçıyı çağır
+  GameSession.prototype.doTea = function () {
+    S.unlock();
+    var seat = this.scene.seatByPid[this.me];
+    if (!seat) return;
+    this.fxAs(this.me, seat.glass.level < 0.05 ? 'cay' : 'sip');
+  };
+  // fxAs(pid, kind): yerelde uygula + ağa yay (moda göre atanır)
+  GameSession.prototype.fxAs = function (pid, kind) { this.scene.fx(pid, kind); };
+
+  // botların ortam davranışı (yalnızca oyunu yöneten tarafta)
+  GameSession.prototype.startAmbient = function (botIds) {
+    var self = this;
+    this.ambient = setInterval(function () {
+      var sc = self.scene; if (!sc.view) return;
+      var v = sc.view;
+      botIds.forEach(function (pid) {
+        var seat = sc.seatByPid[pid]; if (!seat) return;
+        var acting = v.players[v.phase === 'penalty' && v.pending ? v.pending.target : v.turn];
+        if (acting && acting.id === pid) return;
+        if (seat.glass.level > 0.05 && Math.random() < 0.09) self.fxAs(pid, 'sip');
+      });
+      var thirsty = sc.seats.filter(function (s) { return s.glass.level < 0.26; }).length;
+      if (thirsty && !sc.waiter && Math.random() < 0.18 + thirsty * 0.06) {
+        var caller = botIds[Math.floor(Math.random() * botIds.length)];
+        if (caller) self.fxAs(caller, 'cay');
+      }
+    }, 3500);
+  };
+
   GameSession.prototype.exit = function () {
+    clearInterval(this.ambient);
+    S.toggleMusic && S.musicOn() && S.toggleMusic();
     window.removeEventListener('resize', this._resize);
     this.scene.destroy();
     this.endTarget(null);
@@ -574,6 +607,9 @@
     if (!h) return;
     S.unlock();
     if (G.targetMode && h.type === 'player') { if (h.pid !== G.me) G.endTarget(h.pid); return; }
+    if (h.type === 'myglass') { G.doTea(); return; }
+    if (h.type === 'cat') { G.scene.petCat(); return; }
+    if (h.type === 'radio') { var on = S.toggleMusic(); toast(on ? '📻 Radyo açıldı: kahvehane sazı' : '📻 Radyo kapandı'); return; }
     if (h.type === 'deck' && G.isMyTurn() && !G.view.drew) { G.act({ type: 'draw' }); return; }
     if (h.type === 'player' && G.view.vulnerable != null && G.view.players[G.view.vulnerable].id === h.pid && h.pid !== G.me) { G.onAction('catch'); return; }
   });
@@ -581,7 +617,7 @@
     if (!G) return;
     var r = sceneCv.getBoundingClientRect();
     var h = G.scene.hitTest(e.clientX - r.left, e.clientY - r.top);
-    var pointer = h && ((h.type === 'deck' && G.scene.deckActive) || (h.type === 'player' && G.targetMode));
+    var pointer = h && ((h.type === 'deck' && G.scene.deckActive) || (h.type === 'player' && G.targetMode) || h.type === 'myglass' || h.type === 'cat' || h.type === 'radio');
     sceneCv.style.cursor = pointer ? 'pointer' : 'default';
   });
   $('target-chips').addEventListener('click', function (e) { var b = e.target.closest('[data-pid]'); if (b && G) G.endTarget(b.dataset.pid); });
@@ -608,11 +644,13 @@
   });
   var EMOTES = ['Çaylar benden! ☕', 'Hadi ama!', 'Şansa bak!', 'Az kaldı…', 'Kusura bakma 😅', 'Oley!', 'Ocakçı, bir çay!'];
   $('emote-menu').innerHTML = EMOTES.map(function (t) { return '<button type="button" data-emote="' + esc(t) + '">' + esc(t) + '</button>'; }).join('');
+  $('btn-tea').addEventListener('click', function () { if (G) G.doTea(); });
   $('btn-emote').addEventListener('click', function () { $('emote-menu').classList.toggle('hidden'); });
   $('emote-menu').addEventListener('click', function (e) {
     var b = e.target.closest('[data-emote]'); if (!b || !G) return;
     $('emote-menu').classList.add('hidden');
     if (G.sendEmote) G.sendEmote(b.dataset.emote);
+    if (/Ocakçı/.test(b.dataset.emote)) G.fxAs(G.me, 'cay');
   });
 
   // ================== YEREL (BOTLU) OYUN ==================
@@ -635,6 +673,7 @@
     window.__KH.host = host;
     sess.sendEmote = function (t) { sess.emote(clientId, t); };
     sess.onExit = function () { host.destroy(); };
+    sess.startAmbient(players.filter(function (p) { return p.isBot; }).map(function (p) { return p.id; }));
     C.ready().then(function () { host.startRound(); });
   }
   $('btn-bots').addEventListener('click', function () { startLocal(+$('bot-count').value); });
@@ -731,6 +770,9 @@
       if (a.type === 'resolveChallenge') return;
       var r = lobby.host.dispatch(a);
       if (!r.ok) net.send(conn, { t: 'err', msg: r.error });
+    } else if (m.t === 'fx' && (m.kind === 'sip' || m.kind === 'cay')) {
+      if (G) G.scene.fx(mem.pid, m.kind);
+      net.conns.forEach(function (c) { if (c !== conn) net.send(c, { t: 'fx', pid: mem.pid, kind: m.kind }); });
     } else if (m.t === 'emote') {
       var text = String(m.text || '').slice(0, 40);
       net.broadcast({ t: 'emote', pid: mem.pid, text: text });
@@ -782,6 +824,8 @@
     sess.onNextRound = function () { host.startRound(); };
     sess.sendEmote = function (t) { net.broadcast({ t: 'emote', pid: clientId, text: t }); sess.emote(clientId, t); };
     sess.onExit = function () { leaveOnline(null); };
+    sess.fxAs = function (pid, kind) { if (sess.scene.fx(pid, kind) !== false) net.broadcast({ t: 'fx', pid: pid, kind: kind }); };
+    sess.startAmbient(lobby.members.filter(function (m) { return m.isBot; }).map(function (m) { return m.pid; }));
     C.ready().then(function () { host.startRound(); });
   });
 
@@ -814,6 +858,7 @@
         G = new GameSession({ mode: 'guest', me: clientId, sendAction: function (a) { net.send({ t: 'act', a: a }); return { ok: true }; } });
         $('hud-mode').textContent = 'Oda ' + lobby.code;
         G.sendEmote = function (t) { net.send({ t: 'emote', text: t }); };
+        G.fxAs = function (pid, kind) { if (G.scene.fx(pid, kind) !== false) net.send({ t: 'fx', kind: kind }); };
         G.onExit = function () { leaveOnline(null); };
       }
     } else if (m.t === 'state') {
@@ -824,6 +869,8 @@
       if (G) G.hint(m.msg, true);
     } else if (m.t === 'emote') {
       if (G) G.emote(m.pid, m.text);
+    } else if (m.t === 'fx') {
+      if (G) G.scene.fx(m.pid, m.kind);
     }
   }
 

@@ -107,62 +107,147 @@
     ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); ctx.lineWidth = 3; ctx.strokeStyle = '#f3e7cf'; ctx.stroke();
   }
 
-  var LABEL = { skip: 'PAS', rev: 'TERS', '+2': 'CEZA', wild: 'RENK', '+4': 'BÜYÜK CEZA' };
+  var LABEL = { skip: 'PAS', rev: 'TERS', '+2': 'CEZA', wild: 'JOKER', '+4': 'BÜYÜK CEZA' };
+
+  // ---- takım simgeleri (iskambildeki maça/kupa gibi) ----
+  function suit(ctx, c, x, y, sz) {
+    ctx.save(); ctx.translate(x, y); ctx.scale(sz / 20, sz / 20);
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    var OL = '#2a1608';
+    if (c === 'r') { // Nar
+      ctx.beginPath(); ctx.arc(0, 2, 8.5, 0, Math.PI * 2);
+      var g = ctx.createRadialGradient(-3, -1, 1, 0, 2, 9); g.addColorStop(0, '#ff8a7a'); g.addColorStop(1, '#b8261b');
+      ctx.fillStyle = g; ctx.fill(); ctx.lineWidth = 1.4; ctx.strokeStyle = OL; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-4, -5); ctx.lineTo(-3.5, -10); ctx.lineTo(-1.5, -7.5); ctx.lineTo(0, -10.5); ctx.lineTo(1.5, -7.5); ctx.lineTo(3.5, -10); ctx.lineTo(4, -5); ctx.closePath();
+      ctx.fillStyle = '#8f2018'; ctx.fill(); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.beginPath(); ctx.ellipse(-3.5, -0.5, 2, 1.2, -0.6, 0, 7); ctx.fill();
+    } else if (c === 'b') { // Nazar boncuğu
+      [['#1d4fa8', 9.5], ['#ffffff', 6.4], ['#7ec4f0', 4.2], ['#111', 2.1]].forEach(function (k, i) {
+        ctx.beginPath(); ctx.arc(0, 0, k[1], 0, Math.PI * 2); ctx.fillStyle = k[0]; ctx.fill();
+        if (i === 0) { ctx.lineWidth = 1.4; ctx.strokeStyle = OL; ctx.stroke(); }
+      });
+      ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.beginPath(); ctx.arc(-4.5, -4.5, 1.4, 0, 7); ctx.fill();
+    } else if (c === 'g') { // Fıstık
+      ctx.save(); ctx.rotate(-0.5);
+      ctx.beginPath(); ctx.ellipse(0, 0, 6.5, 10, 0, 0, Math.PI * 2); ctx.fillStyle = '#e9dcc0'; ctx.fill(); ctx.lineWidth = 1.4; ctx.strokeStyle = OL; ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(1.2, -1, 3.6, 7.4, 0.12, 0, Math.PI * 2); ctx.fillStyle = '#5fae3e'; ctx.fill(); ctx.lineWidth = 1; ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,.45)'; ctx.beginPath(); ctx.ellipse(0, -4, 1.2, 2.6, 0.1, 0, 7); ctx.fill();
+      ctx.restore();
+    } else if (c === 'y') { // Safran çiçeği
+      for (var i = 0; i < 6; i++) {
+        ctx.save(); ctx.rotate(i * Math.PI / 3);
+        ctx.beginPath(); ctx.ellipse(0, -5.6, 3.4, 5.6, 0, 0, Math.PI * 2);
+        ctx.fillStyle = i % 2 ? '#f2b631' : '#e89a12'; ctx.fill(); ctx.lineWidth = 1.1; ctx.strokeStyle = OL; ctx.stroke();
+        ctx.restore();
+      }
+      ctx.beginPath(); ctx.arc(0, 0, 3.2, 0, Math.PI * 2); ctx.fillStyle = '#c0392b'; ctx.fill(); ctx.lineWidth = 1.1; ctx.strokeStyle = OL; ctx.stroke();
+    } else { // joker yıldızı
+      star8(ctx, 0, 0, 10, 0.5); ctx.fillStyle = '#e1b44a'; ctx.fill(); ctx.lineWidth = 1.4; ctx.strokeStyle = OL; ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function idxText(card) {
+    if (card.v === 'skip') return '⊘';
+    if (card.v === 'rev') return '⇄';
+    if (card.v === 'wild') return 'J';
+    return card.v;
+  }
+
+  function corner(ctx, card, ink) {
+    var t = idxText(card);
+    ctx.save();
+    if (card.v === 'skip' || card.v === 'rev') {
+      ctx.save(); ctx.translate(25, 33); symbol(ctx, card.v, ink, 24, 'rgba(0,0,0,0)'); ctx.restore();
+    } else {
+      ctx.font = '900 ' + (t.length > 1 ? 25 : 32) + 'px ' + FONT;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = ink; ctx.fillText(t, 25, 33);
+    }
+    if (card.v === '6' || card.v === '9') ctx.fillRect(17, 50, 16, 2.5);
+    suit(ctx, card.c, 25, 64, 17);
+    ctx.restore();
+  }
+
+  function paper(ctx) {
+    rr(ctx, 0, 0, W, H, R);
+    var g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#fffdf7'); g.addColorStop(1, '#f1e8d6');
+    ctx.fillStyle = g; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(60,35,15,.35)'; ctx.stroke();
+  }
+
+  function portrait(ctx, presetName, expr, cx, cy, r) {
+    var A = KH.Avatar; if (!A) return;
+    var p = A.PRESETS.filter(function (x) { return x.name === presetName; })[0] || A.PRESETS[0];
+    ctx.save();
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.clip();
+    ctx.fillStyle = '#2b1d3a'; ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+    ctx.translate(cx, cy + r * 1.25); var k = r / 72; ctx.scale(k, k);
+    A.drawBack(ctx, p.av); A.drawTorso(ctx, p.av); A.drawHead(ctx, p.av, { expr: expr });
+    ctx.restore();
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.lineWidth = 4; ctx.strokeStyle = '#e1b44a'; ctx.stroke();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = '#2a1608'; ctx.stroke();
+  }
 
   function drawFace(card) {
     var o = newCanvas(), ctx = o.ctx;
     var info = E.COLOR_INFO[card.c];
     var wild = card.c === 'w';
-    rr(ctx, 0, 0, W, H, R); ctx.fillStyle = '#f6ecd8'; ctx.fill();
-    rr(ctx, 8, 8, W - 16, H - 16, R - 7);
-    var g = ctx.createLinearGradient(0, 0, W * 0.6, H);
-    g.addColorStop(0, wild ? '#4a3a6a' : info.light); g.addColorStop(0.35, info.hex); g.addColorStop(1, info.dark);
-    ctx.fillStyle = g; ctx.fill();
-    ctx.save(); ctx.clip();
-    lattice(ctx, '#ffffff', 0.13, 0, 0, W, H, 30);
+    var ink = wild ? '#2b2140' : info.dark;
+    paper(ctx);
+    // iskambil çerçevesi (çift çizgi)
+    rr(ctx, 9, 9, W - 18, H - 18, 11); ctx.lineWidth = 2.4; ctx.strokeStyle = wild ? '#b8902f' : info.hex; ctx.stroke();
+    rr(ctx, 13, 13, W - 26, H - 26, 8); ctx.lineWidth = 0.8; ctx.strokeStyle = wild ? 'rgba(184,144,47,.6)' : E.COLOR_INFO[card.c].light; ctx.stroke();
+    // zemin deseni: soluk takım simgeleri
+    ctx.save(); rr(ctx, 14, 14, W - 28, H - 28, 8); ctx.clip(); ctx.globalAlpha = 0.07;
+    for (var yy = 24; yy < H; yy += 30) for (var xx = ((yy / 30) % 2 ? 30 : 15); xx < W; xx += 30) suit(ctx, wild ? 'w' : card.c, xx, yy, 11);
     ctx.restore();
-    // iç çerçeve
-    rr(ctx, 14, 14, W - 28, H - 28, R - 10); ctx.strokeStyle = 'rgba(255,240,210,.55)'; ctx.lineWidth = 1.6; ctx.stroke();
-    // köşe süsleri (çini yaprağı)
-    [[24, 24], [W - 24, H - 24]].forEach(function (p) {
-      ctx.save(); ctx.translate(p[0], p[1]);
-      star8(ctx, 0, 0, 7, 0.5); ctx.fillStyle = 'rgba(255,240,210,.5)'; ctx.fill();
-      ctx.restore();
-    });
-    // orta oval
-    ctx.save(); ctx.translate(W / 2, H / 2); ctx.rotate(-0.42);
+
     if (wild) {
-      quad(ctx, 58, 92);
-    } else {
-      ctx.beginPath(); ctx.ellipse(0, 0, 60, 94, 0, 0, Math.PI * 2);
-      ctx.fillStyle = '#fbf4e6'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = info.dark; ctx.stroke();
-    }
-    ctx.restore();
-    ctx.save(); ctx.translate(W / 2, H / 2);
-    var big = card.v === '+4' ? '+4' : card.v === '+2' ? '+2' : card.v;
-    if (card.v === 'wild') {
-      ctx.font = '900 30px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.lineWidth = 6; ctx.strokeStyle = '#1b0f22'; ctx.strokeText('JOKER', 0, 2);
-      ctx.fillStyle = '#fbf4e6'; ctx.fillText('JOKER', 0, 2);
-    } else if (card.v === 'skip' || card.v === 'rev') {
-      symbol(ctx, card.v, info.hex, 92, '#2a1608');
-    } else {
-      ctx.shadowColor = 'rgba(0,0,0,.25)'; ctx.shadowOffsetY = 3; ctx.shadowBlur = 2;
-      symbol(ctx, big, wild ? '#fbf4e6' : info.hex, big.length > 1 ? 74 : 104, '#2a1608');
-    }
-    ctx.restore();
-    // köşe indeksleri
-    var small = card.v === 'wild' ? '★' : card.v === 'skip' ? '⊘' : card.v === 'rev' ? '⇄' : card.v;
-    [[1, 0], [-1, Math.PI]].forEach(function (k) {
-      ctx.save(); ctx.translate(W / 2, H / 2); ctx.rotate(k[1]); ctx.translate(-W / 2, -H / 2);
-      ctx.font = '900 ' + (small.length > 1 ? 24 : 30) + 'px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(30,15,5,.7)'; ctx.strokeText(small, 34, 40);
-      ctx.fillStyle = '#fbf4e6'; ctx.fillText(small, 34, 40);
+      // saray kartı: dört renk zemin + portre
+      var cols = ['r', 'b', 'y', 'g'];
+      ctx.save(); ctx.translate(W / 2, H / 2);
+      for (var i = 0; i < 4; i++) {
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.ellipse(0, 0, 62, 96, 0, -Math.PI / 2 + i * Math.PI / 2, i * Math.PI / 2); ctx.closePath();
+        ctx.fillStyle = E.COLOR_INFO[cols[i]].hex; ctx.fill();
+      }
+      ctx.beginPath(); ctx.ellipse(0, 0, 62, 96, 0, 0, Math.PI * 2); ctx.lineWidth = 3; ctx.strokeStyle = '#fbf4e6'; ctx.stroke();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = '#2a1608'; ctx.stroke();
       ctx.restore();
-    });
+      if (card.v === 'wild') portrait(ctx, 'Tavlacı Necmi', 'happy', W / 2, H / 2 - 8, 40);
+      else portrait(ctx, 'Muhtar Cemil', 'smug', W / 2, H / 2 - 14, 38);
+      if (card.v === '+4') {
+        ctx.font = '900 40px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.lineWidth = 7; ctx.strokeStyle = '#2a1608'; ctx.strokeText('+4', W / 2, H / 2 + 52);
+        ctx.fillStyle = '#fbf4e6'; ctx.fillText('+4', W / 2, H / 2 + 52);
+      }
+      // dört takım
+      [['r', -1, -1], ['b', 1, -1], ['y', -1, 1], ['g', 1, 1]].forEach(function (k) { suit(ctx, k[0], W / 2 + k[1] * 50, H / 2 + k[2] * 86, 15); });
+    } else {
+      // UNO usulü eğik oval + büyük sayı
+      ctx.save(); ctx.translate(W / 2, H / 2); ctx.rotate(-0.38);
+      ctx.beginPath(); ctx.ellipse(0, 0, 56, 90, 0, 0, Math.PI * 2);
+      var g = ctx.createLinearGradient(-50, -90, 50, 90); g.addColorStop(0, info.light); g.addColorStop(0.45, info.hex); g.addColorStop(1, info.dark);
+      ctx.fillStyle = g; ctx.fill();
+      ctx.lineWidth = 3; ctx.strokeStyle = '#fbf4e6'; ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(0, 0, 50, 84, 0, 0, Math.PI * 2); ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,.45)'; ctx.stroke();
+      ctx.restore();
+      ctx.save(); ctx.translate(W / 2, H / 2 - 4);
+      if (card.v === 'skip' || card.v === 'rev') symbol(ctx, card.v, '#fbf4e6', 84, '#2a1608');
+      else {
+        ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowOffsetY = 3; ctx.shadowBlur = 3;
+        symbol(ctx, card.v, '#fbf4e6', card.v.length > 1 ? 66 : 96, '#2a1608');
+      }
+      ctx.restore();
+      // sayı kartlarında oval içinde küçük takım simgesi
+      if (E.isNum(card.v)) suit(ctx, card.c, W / 2 + 26, H / 2 + 50, 18);
+    }
+    // köşe indeksleri
+    corner(ctx, card, ink);
+    ctx.save(); ctx.translate(W, H); ctx.rotate(Math.PI); corner(ctx, card, ink); ctx.restore();
     if (LABEL[card.v]) {
-      ctx.font = '700 12px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(255,245,225,.92)'; ctx.fillText(LABEL[card.v], W / 2, H - 28);
+      ctx.font = '700 11px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = ink; ctx.fillText(LABEL[card.v], W / 2, H - 24);
     }
     return o.c;
   }
@@ -192,5 +277,5 @@
     ]).then(function () { reset(); });
   }
 
-  KH.Cards = { get: get, url: url, ready: ready, W: W, H: H, ASPECT: H / W };
+  KH.Cards = { suit: suit, get: get, url: url, ready: ready, W: W, H: H, ASPECT: H / W };
 })(typeof window !== 'undefined' ? window : globalThis);
