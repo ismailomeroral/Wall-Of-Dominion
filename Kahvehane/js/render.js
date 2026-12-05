@@ -347,6 +347,7 @@
       this.seats.forEach(function (s) { this.drawBubble(ctx, s, t); }, this);
       this.drawPenaltyBadge(ctx, t);
     }
+    this.drawGestures(ctx, t);
     this.drawParticles(ctx, dt);
     ctx.restore();
     ctx.restore();
@@ -687,6 +688,58 @@
     });
   };
 
+  // ---------- kaş-göz hareketleri (hedefli) ----------
+  var GESTURES = [
+    { id: 'wink', ico: '😉', label: 'Göz kırp' },
+    { id: 'brow', ico: '🤨', label: 'Kaş kaldır' },
+    { id: 'frown', ico: '😠', label: 'Kaş çat' },
+    { id: 'roll', ico: '🙄', label: 'Göz devir' },
+    { id: 'look', ico: '👀', label: 'Gözle işaret et' },
+    { id: 'shh', ico: '🤫', label: 'Şşş!' },
+    { id: 'yes', ico: '👍', label: 'Evet (başla onayla)' },
+    { id: 'no', ico: '🙅', label: 'Hayır (başını salla)' },
+    { id: 'nose', ico: '👃', label: 'Burnunu kaşı (gizli işaret)' }
+  ];
+  KH.Gestures = GESTURES;
+  Scene.prototype.gesture = function (pid, g, targetPid) {
+    var s = this.seatByPid[pid]; if (!s) return;
+    var tgt = targetPid ? this.seatByPid[targetPid] : null;
+    var info = GESTURES.filter(function (x) { return x.id === g; })[0]; if (!info) return;
+    s.gest = { g: g, t0: this.time, dur: g === 'roll' || g === 'nose' || g === 'shh' ? 2000 : 1700, target: tgt, ico: info.ico };
+    if (tgt) { s.lookAt = tgt; var self = this; clearTimeout(s._gl); s._gl = setTimeout(function () { s.lookAt = null; }, 2100); }
+  };
+  // baş üstünde küçük işaret + hedefe kesik ok
+  Scene.prototype.drawGestures = function (ctx, t) {
+    var self = this, W = this.W, H = this.H;
+    var headOf = function (s) {
+      if (!s) return null;
+      if (s.local) return { x: W / 2, y: H - (self.localUiH || 230) - 18 };
+      if (!s.screen) return null;
+      return { x: s.screen.x + 34 * s.screen.k, y: s.screen.y + (A.HEAD_Y - 52) * s.screen.k };
+    };
+    this.seats.forEach(function (s) {
+      var gs = s.gest; if (!gs) return;
+      var gp = (t - gs.t0) / gs.dur; if (gp > 1) { if (s.local) s.gest = null; return; }
+      var a = Math.min(1, gp * 6, (1 - gp) * 5);
+      var p = headOf(s), q = headOf(gs.target);
+      if (!p) return;
+      ctx.save(); ctx.globalAlpha = a;
+      if (q) {
+        ctx.strokeStyle = 'rgba(255,217,138,.55)'; ctx.lineWidth = 2; ctx.setLineDash([5, 5]); ctx.lineDashOffset = -t / 40;
+        var mx = (p.x + q.x) / 2, my = Math.min(p.y, q.y) - 40;
+        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.quadraticCurveTo(mx, my, q.x, q.y); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(255,217,138,.8)'; ctx.beginPath(); ctx.arc(q.x, q.y, 4, 0, TAU); ctx.fill();
+      }
+      var r = 15;
+      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fillStyle = 'rgba(20,10,5,.85)'; ctx.fill();
+      ctx.strokeStyle = '#e1b44a'; ctx.lineWidth = 2; ctx.stroke();
+      ctx.font = '17px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(gs.ico, p.x, p.y + 1);
+      if (s.local) { ctx.font = '700 11px Inter, sans-serif'; ctx.fillStyle = '#f6ead2'; ctx.fillText('Sen' + (gs.target ? ' → ' + gs.target.name.split(' ')[0] : ''), p.x, p.y + 26); }
+      ctx.restore();
+    });
+  };
+
   Scene.prototype.setExpr = function (seat, expr, ms) { if (!seat) return; seat.expr = expr; seat.exprUntil = this.time + (ms || 1800); };
 
   Scene.prototype.avatarScale = function (seat) {
@@ -711,13 +764,27 @@
     b.setTransform(k * d, 0, 0, k * d, 150 * k * d, 280 * k * d);
     var tilt = s.look * 0.08;
     var hx = s.look * 6, hy = breath * 0.6;
+    // kaş-göz hareketi
+    var gs = s.gest, gp = 0, gname = null;
+    if (gs) {
+      gp = (t - gs.t0) / gs.dur;
+      if (gp > 1) { s.gest = null; gs = null; }
+      else {
+        gname = gs.g;
+        var osc = Math.sin(gp * Math.PI * 7) * Math.sin(gp * Math.PI);
+        if (gname === 'yes') hy += osc * 7;
+        if (gname === 'no') { hx += osc * 8; tilt += osc * 0.05; }
+        if (gname === 'look') { tilt += (s.look > 0 ? 1 : -1) * 0.1 * Math.sin(Math.min(1, gp * 2) * Math.PI); }
+        if (gname === 'brow' || gname === 'brow1') hy -= 2 * Math.sin(gp * Math.PI);
+      }
+    }
     var v = this.view;
     var actor = v.phase === 'penalty' && v.pending ? v.pending.target : v.turn;
     this.drawChair(b, s);
     var connected = v.players[s.idx] && v.players[s.idx].connected !== false;
     A.drawBack(b, s.avatar, { hx: hx, hy: hy, tilt: tilt });
     A.drawTorso(b, s.avatar, { breath: breath * 0.4 });
-    A.drawHead(b, s.avatar, { hx: hx, hy: hy, tilt: tilt, expr: s.expr, blink: t < s.blinkUntil, lookX: s.look, lookY: 0.35 });
+    A.drawHead(b, s.avatar, { hx: hx, hy: hy, tilt: tilt, expr: s.expr, blink: t < s.blinkUntil && gname !== 'wink', lookX: s.look, lookY: 0.35, gest: gname, gp: gp });
     // masa hizasının altını yumuşakça sönümle
     var cutLocal = (cut - sc.p.y) / k;
     b.globalCompositeOperation = 'destination-out';
@@ -915,6 +982,8 @@
     if (p && p.guarding) icons.push(['🛡', '#8fd0ff']);
     if (p && p.peeking) icons.push(['👀', '#ffd98a']);
     if (p && p.inFoot) icons.push(['🦶', '#ff8fcf']);
+    if (p && p.out) icons.push(['✖', '#ff6b5a']);
+    if (p && p.pend) { if (p.pend.titrek) icons.push(['🫨', '#ffd98a']); if (p.pend.duman) icons.push(['💨', '#cfcfcf']); if (p.pend.tekel) icons.push(['🫳', '#ffd98a']); if (p.pend.plus) icons.push(['+' + p.pend.plus, '#ff9a7a']); }
     // şüphe barı
     if (p && p.suspicion != null) {
       var sv = Math.max(0, Math.min(100, p.suspicion)) / 100;

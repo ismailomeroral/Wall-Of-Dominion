@@ -14,7 +14,12 @@ let st = mkSt({ c: 'r', n: 5 }); // okey = kırmızı 6
 const T = (c, n, id) => ({ id: id || Math.floor(Math.random() * 1e6), c, n });
 const J = () => T('r', 6);
 assert.strictEqual(O.analyzeGroup(st, [T('b', 3), T('b', 4), T('b', 5)]).type, 'run');
-assert.strictEqual(O.analyzeGroup(st, [T('b', 12), T('b', 13), T('b', 1)]).sum, 26);
+assert.strictEqual(O.analyzeGroup(st, [T('b', 12), T('b', 13), T('b', 1)]), null, '13ten sonra 1 yok');
+{ const g = O.analyzeGroup(st, [T('b', 11), T('b', 12), T('b', 13), J()]); assert.ok(g && g.vals[0].n === 10 && g.sum === 46, '11-12-13 + okey: okey 10 olur, 14/1 olamaz'); }
+assert.strictEqual(O.analyzeGroup(st, [T('b', 1), T('b', 2), T('b', 3), T('b', 4), T('b', 5), T('b', 6), T('b', 7), T('b', 8), T('b', 9), T('b', 10), T('b', 11), T('b', 12), T('b', 13), J()]), null, '14 taşlık seri olmaz');
+assert.strictEqual(O.analyzeGroup(st, [J(), T('b', 12), T('b', 13)]).sum, 36, 'okey 11 olur');
+assert.strictEqual(O.analyzeGroup(st, [T('b', 1), T('b', 2), J()]).sum, 6, 'okey 3 olur');
+assert.strictEqual(O.analyzeGroup(st, [J(), T('b', 1), T('b', 2)]).sum, 6, 'okey 1in altına inemez -> 3');
 assert.strictEqual(O.analyzeGroup(st, [T('b', 13), T('b', 1), T('b', 2)]), null);
 assert.strictEqual(O.analyzeGroup(st, [T('b', 7), T('y', 7), T('k', 7)]).type, 'set');
 assert.strictEqual(O.analyzeGroup(st, [T('b', 7), T('b', 7), T('k', 7)]), null);
@@ -96,11 +101,20 @@ assert.ok(r.ok, r.error);
 assert.ok(s.players[2].hand.some(t => t.id === aTile) && s.players[0].hand.some(t => t.id === cRet));
 assert.strictEqual(O.eventsFor(r.events, 'b').filter(e => e.t === 'footGot').length, 0);
 assert.strictEqual(total(s), 106);
-// düşme: +101 ve taş desteye
-const bTile = s.players[1].hand[0].id, pen0 = s.players[1].roundPen;
+// yakalanma: +101, taş elde kalır, taş sayısı değişmez
+const bTile = s.players[1].hand[0].id, pen0 = s.players[1].roundPen, bn = s.players[1].hand.length;
 r = O.apply(s, { type: 'footStart', pid: 'b', tile: bTile, now: now + 10000 }); assert.ok(r.ok, r.error);
-r = O.apply(s, { type: 'footDrop', pid: 'b', sys: true, by: 'a', now: now + 11000 }); assert.ok(r.ok, r.error);
+assert.ok(O.viewFor(s, 1, now + 10000).footGames[0].left === -1, 'süresiz');
+r = O.apply(s, { type: 'footBlock', pid: 'b', sys: true, by: 'a', now: now + 10500 }); assert.ok(r.ok, r.error);
+assert.ok(s.footGames[1], 'itilince oyun sürer');
+r = O.apply(s, { type: 'footCaught', pid: 'b', sys: true, by: 'a', now: now + 11000 }); assert.ok(r.ok, r.error);
 assert.ok(s.players[1].roundPen >= pen0 + 101); assert.strictEqual(total(s), 106);
+assert.strictEqual(s.players[1].hand.length, bn); assert.ok(s.players[1].hand.some(t => t.id === bTile));
+assert.ok(!s.footGames[1]);
+// geri çekme
+s.players.forEach(p => { p.footReady = 0; });
+assert.ok(O.apply(s, { type: 'footStart', pid: 'b', tile: bTile, now: now + 11500 }).ok);
+r = O.apply(s, { type: 'footBack', pid: 'b', now: now + 11600 }); assert.ok(r.ok && !s.footGames[1]);
 // çapraz sürpriz
 s.players.forEach(p => { p.footReady = 0; });
 const c1 = s.players[2].hand[1].id, d1 = s.players[3].hand[1].id;
@@ -112,8 +126,8 @@ assert.ok(s.players[3].hand.some(t => t.id === c1) && s.players[2].hand.some(t =
 s.players.forEach(p => { p.footReady = 0; });
 assert.ok(O.apply(s, { type: 'footStart', pid: 'a', tile: s.players[0].hand[3].id, now: now + 14000 }).ok);
 r = O.apply(s, { type: 'footCat', pid: 'a', sys: true, now: now + 15000 }); assert.ok(r.ok, r.error);
-assert.strictEqual(s.catPile.length, 1);
-assert.strictEqual(total(s) + s.catPile.length, 106);
+assert.ok(s.footGames[0], 'kedi oyunu bitirmez'); assert.strictEqual(total(s), 106);
+O.apply(s, { type: 'footEnd', pid: 'a', sys: true, now: now + 15100 });
 // koruma -> şaplak
 s.players.forEach(p => { p.smokeReady = 0; p.guardReady = 0; });
 assert.ok(O.apply(s, { type: 'guard', pid: 'b', now: now + 20000 }).ok);

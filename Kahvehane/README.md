@@ -1,4 +1,4 @@
-# Kahvehane — Son Kart
+# Kahvehane — Son Kart · 101 Okey · Kule
 
 İstanbul kahvehanesinde geçen, 2.5D masa görünümlü iki oyun: UNO benzeri **Son Kart** ve **101 Okey** (katlamalı, eşli, hileli). Çay iç, ocakçıyı çağır, kediyi sev, radyoyu aç.
 Saf HTML + JavaScript, derleme adımı yok; GitHub Pages'te doğrudan çalışır.
@@ -40,15 +40,26 @@ Ana ekrandaki **🀄 101 Okey** sekmesiyle seçilir (botlu ya da online, 2–4 k
   - 💨 **Nargile (N / nargileye tıkla):** içen dumanı masaya üfler, masanın üstü 8 sn sise gömülür (ekranın tamamı değil). İçen kişi taşını desteye ya da bir rakibe sürükleyip değiştirir; uzanan el dumanda silik bir gölge olarak fare hareketini izler, boşa sürükleyip şaşırtmaca yapılabilir.
   - 🛡 **Istakanı koru (Space / ıstakanın üst çıtası):** o sırada çalmaya gelen şaplağı yer (+101).
   - 🌬 **Dumanı dağıt (F / sise tıkla).**
-  - 🦶 **Ayak altı (taş seç + A, eşli):** masa ve ıstaka biraz yukarı kayar, altta sadece dizlerin görünür; fareyle körlemesine eşine uzanırsın. Eşinin ıstakası sallanır, ayak ıstakasının ardından çıplak ayak olarak yükselir; eş taşı parmak arasından ıstakasına sürükleyip alır (seçili taşı karşılık gider). Ayak bir rakibin yanına giderse o kapıp taşı düşürür.
-  - 👀 **Masaya eğil (E / masanın kenarı):** masa yukarı kayar (üstü görünür, üstündekiler görünmez), altta herkesin çıplak ayakları; taş taşıyan ayağa çarpıp düşür. Aynı anda iki taş dolaşırsa sürprizler: yanlış kişiye gider, ikisi de düşer, kedi kapar, garsona basılır. Düşen taş +101 ve desteye döner.
+  - 🦶 **Ayak altı (taş seç + A, eşli):** masa ve ıstaka biraz yukarı kayar, altta sadece dizlerin görünür; fareyle körlemesine eşine uzanırsın. Eşinin ıstakası sallanır, ayak ıstakasının ardından çıplak ayak olarak yükselir; eş taşı parmak arasından ıstakasına sürükleyip alır (seçili taşı karşılık gider). Eş alana kadar ayak bekler, Esc ile çekilir. Ayak bir rakibin yanına giderse o yakalar: +101 ceza, taş sahibinde kalır. **Taş asla yere düşmez.**
+  - 👀 **Masaya eğil (E / masanın kenarı):** masa yukarı kayar (üstü görünür, üstündekiler görünmez), altta herkesin çıplak ayakları; taş taşıyan ayağa çarpıp geri it. Aynı anda iki taş dolaşırsa yanlış kişiye gidebilir, ayaklar dolanabilir; kedi ya da garson ayağı geri iter.
   - 🙃 **Ters okey (taş seç + R / sağ tık):** taşı okey diye kapalı koyarsın, açarken/işlerken okey sayılır. Masadaki bütün okeyler zaten ters durur. Kapalı taşta 20 sn'lik halka döner; tıklayıp itiraz eden haklıysa koyan +101 yer (itiraz eden −51), gerçek okeyse itiraz eden +101 yer. Okeyi işleyip alan sahte çıkarırsa da koyan yakalanır.
   - ☝️ **Suçla (Q / avatara tıkla):** son 5 sn içinde hile yapan +101 yer, suçlayan −51 kazanır; haksızsan +101 sen. Her suçlamada **VAR** tekrarı oyunun içinde oynar: dumansız masa, hileli kolun yolu ya da masa altındaki ayak yeniden gösterilir, ardından HİLE VAR / TEMİZ damgası.
   - **Şüphe barı:** hile yaptıkça dolar; ≥70 olanın cezası ×2. **Ocakçı** ara ara masaya bakar, hileyi o an görürse yakalar.
   - ☕ **Çay defteri (T / bardağa tıkla):** el sonunda en çok puanı alan bütün çayları öder.
   - Botlar artık seyrek hile yapar (birkaç dakikada bir).
   - **Yancı:** “Yancı olarak katıl” ile odaya giren gerçek oyuncu birinin yanına oturur, onun taşlarını görür, fısıldar, tost söyler, istediğini (patronu dahil) ispiyonlar; yanılırsa cezayı patronu yer. Botlu oyunda yancı yoktur.
+- **Kaş-göz (tüm modlarda):** bir avatara tıkla ya da G: göz kırp, kaş kaldır/çat, göz devir, gözle işaret, şşş, evet/hayır, burun kaşı. Hedefe bildirim gider, masadaki herkes görebilir. Bot eş göz kırpma/burun kaşımayı "taş uzat" işareti sayar.
+- Seriler 13'te biter (12-13-1 yok).
 - Telefonda hile düğmeleri sağda simge olarak durur; asıl deneyim PC için tasarlandı.
+
+## 🧱 Kule (Jenga benzeri)
+- Masanın ortasında döner tabla üstünde ahşap kule; fizik gerçek zamanlı (kendi küçük kutu fizik motoru, `js/phys.js`).
+- Sıra sana gelince kule **tam ekran 3D pencerede** açılır: boşlukta sürükleyerek kulenin etrafında dönersin, sağ tık / Shift / iki parmakla kaydırır, tekerlek ya da sıkıştırmayla yakınlaşırsın (Esc: masaya dön, 🔍: geri aç). Sıra başkasındayken de 🔍 Yakından izle ile açılır.
+- Bir bloğa basar, basılı tutup blok boyunca sürükleyerek iter ya da çeker (parmak bloğun çok önüne geçmez, itiş yumuşak kalır); gevşek bloklar kayar, sıkı olanlar kuleyi sürükler. Çıkan blok en üstteki parlayan yuvaya konur; kule ayakta kalırsa kart kazanılır.
+- Türler: **Klasik** (deviren kaybeder), **Eleme** (deviren elenir, kule yeniden kurulur), **Puanlı** (alt katlar daha çok puan, deviren −10, birkaç el).
+- Kule kartları Son Kart kartlarıyla aynı tasarımda (kâğıt zemin, renkli eğik oval, köşe işaretleri).
+- Kartlar: ☕ Çay Molası (pas), 🔄 Ters Köşe, 🫨 Parkinsonlu Eller, ➕ Bi' Tane Daha!, ⏭️ Sıranı Yedin, 👊 Masaya Yumruk, 💨 Fokur Fokur (nargile dumanı görüşü kısar), 🫳 Bir Elin Cebinde (sadece itebilir), ↩️ Aynen İade.
+- Online'da sırası gelen oyuncunun tarayıcısı fiziği çalıştırır, diğerleri canlı izler; botları oda sahibi yönetir.
 
 ## Dosyalar
 
@@ -67,6 +78,13 @@ Kahvehane/
 ├── js/okeybot.js    Okey botu + otomatik dizme (per arayan DFS)
 ├── js/okeyhost.js   Okey yöneticisi (zamanlayıcı, bot hileleri, ayak altı zaman aşımı)
 ├── js/okeyscene.js  Okey 2.5D sahnesi (ıstakalar, perler, yan taşlar, nargile, sis, el gölgeleri, yancılar, VAR)
+├── js/phys.js       Kutu fizik motoru (SAT temas, ardışık impuls, uyku)
+├── js/kule.js       Kule kural motoru (türler, kartlar, İade)
+├── js/kulehost.js   Kule yöneticisi (sıra, bot kartları)
+├── js/kulesim.js    Kule fiziği + mini oyun + bot eli
+├── js/kulescene.js  Kule sahnesi (döner tabla, bloklar, kartlar)
+├── js/kulegl.js     Kule blokları için WebGL çizici (derinlik tamponu, ahşap doku, ışınla seçim)
+├── js/kule3d.js     Kule yakın plan: serbest 3D kamera, blok çekme/koyma
 ├── js/undertable.js Masa altı görünümleri (eğilince ayaklar, dizler, ıstakaya uzanan ayak)
 ├── js/tiles.js      Okey taşı görselleri
 ├── js/net.js         PeerJS (oda sahibi otoriter) + test için sahte peer (?fakepeer=1)

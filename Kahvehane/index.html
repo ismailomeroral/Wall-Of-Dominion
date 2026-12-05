@@ -47,6 +47,7 @@
         <div class="mode-switch" id="mode-switch" role="tablist">
           <button type="button" data-mode="kart" class="on">🃏 Son Kart</button>
           <button type="button" data-mode="okey">🀄 101 Okey</button>
+          <button type="button" data-mode="kule">🧱 Kule</button>
         </div>
         <div class="mode-card">
           <h3>🤖 Botlara karşı</h3>
@@ -139,6 +140,25 @@
       <div class="tb-chips" id="target-chips"></div>
       <button class="ghost small" id="btn-cancel-target" type="button">Vazgeç</button>
     </div>
+    <div id="kule3d" class="kule3d hidden">
+      <canvas id="k3-cv"></canvas>
+      <div class="k3-top"><span class="k3-status" id="k3-status"></span><button class="ghost small" id="k3-close" type="button">✕ Masaya dön</button></div>
+      <div class="k3-tools" id="k3-tools">
+        <button type="button" data-k3="left" title="Sola dön (←)">⟲</button>
+        <button type="button" data-k3="right" title="Sağa dön (→)">⟳</button>
+        <button type="button" data-k3="up" title="Yukarıdan bak (↑)">⤒</button>
+        <button type="button" data-k3="down" title="Alçaktan bak (↓)">⤓</button>
+        <button type="button" data-k3="in" title="Yakınlaş (+)">＋</button>
+        <button type="button" data-k3="out" title="Uzaklaş (−)">－</button>
+        <button type="button" data-k3="top" title="Kulenin tepesine bak">🔝</button>
+        <button type="button" data-k3="reset" title="Ortala (R)">🎯</button>
+      </div>
+      <div class="k3-hint" id="k3-hint"></div>
+      <div class="k3-cards" id="k3-cards"></div>
+      <div class="k3-bottom">
+        <div class="k3-help">Boşlukta sürükle: kulenin etrafında dön · Sağ tık / Shift+sürükle / iki parmak: kaydır · Tekerlek / sıkıştır: yakınlaş · Esc: masaya dön</div>
+      </div>
+    </div>
     <div class="bottom">
       <div class="hint-line" id="hint-line"></div>
       <div class="actions" id="actions"></div>
@@ -165,6 +185,13 @@
 <script src="js/tiles.js"></script>
 <script src="js/okeyscene.js"></script>
 <script src="js/undertable.js"></script>
+<script src="js/phys.js"></script>
+<script src="js/kule.js"></script>
+<script src="js/kulehost.js"></script>
+<script src="js/kulesim.js"></script>
+<script src="js/kulegl.js"></script>
+<script src="js/kulescene.js"></script>
+<script src="js/kule3d.js"></script>
 <script src="js/net.js"></script>
 <script src="js/main.js"></script>
 </body>

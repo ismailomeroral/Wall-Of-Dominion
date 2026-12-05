@@ -277,5 +277,59 @@
     ]).then(function () { reset(); });
   }
 
-  KH.Cards = { suit: suit, get: get, url: url, ready: ready, W: W, H: H, ASPECT: H / W };
+  // Kartla aynı tasarımda özel kart (Kule kartları): o = { c, sym: 'skip'|'rev'|metin, emoji, corner, label }
+  function drawCustom(o) {
+    var cv = newCanvas(), ctx = cv.ctx;
+    var wild = o.c === 'w', info = E.COLOR_INFO[o.c] || E.COLOR_INFO.w;
+    var ink = wild ? '#2b2140' : info.dark;
+    paper(ctx);
+    rr(ctx, 9, 9, W - 18, H - 18, 11); ctx.lineWidth = 2.4; ctx.strokeStyle = wild ? '#b8902f' : info.hex; ctx.stroke();
+    rr(ctx, 13, 13, W - 26, H - 26, 8); ctx.lineWidth = 0.8; ctx.strokeStyle = wild ? 'rgba(184,144,47,.6)' : info.light; ctx.stroke();
+    ctx.save(); rr(ctx, 14, 14, W - 28, H - 28, 8); ctx.clip(); ctx.globalAlpha = 0.07;
+    for (var yy = 24; yy < H; yy += 30) for (var xx = ((yy / 30) % 2 ? 30 : 15); xx < W; xx += 30) suit(ctx, o.c, xx, yy, 11);
+    ctx.restore();
+    // eğik oval (joker: dört renk)
+    ctx.save(); ctx.translate(W / 2, H / 2); ctx.rotate(wild ? 0 : -0.38);
+    if (wild) {
+      var cols = ['r', 'b', 'y', 'g'];
+      for (var i = 0; i < 4; i++) { ctx.beginPath(); ctx.moveTo(0, 0); ctx.ellipse(0, 0, 62, 96, 0, -Math.PI / 2 + i * Math.PI / 2, i * Math.PI / 2); ctx.closePath(); ctx.fillStyle = E.COLOR_INFO[cols[i]].hex; ctx.fill(); }
+      ctx.beginPath(); ctx.ellipse(0, 0, 62, 96, 0, 0, Math.PI * 2); ctx.lineWidth = 3; ctx.strokeStyle = '#fbf4e6'; ctx.stroke();
+    } else {
+      ctx.beginPath(); ctx.ellipse(0, 0, 56, 90, 0, 0, Math.PI * 2);
+      var g = ctx.createLinearGradient(-50, -90, 50, 90); g.addColorStop(0, info.light); g.addColorStop(0.45, info.hex); g.addColorStop(1, info.dark);
+      ctx.fillStyle = g; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = '#fbf4e6'; ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(0, 0, 50, 84, 0, 0, Math.PI * 2); ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,.45)'; ctx.stroke();
+    }
+    ctx.restore();
+    // ortadaki işaret
+    ctx.save(); ctx.translate(W / 2, H / 2 - 4);
+    if (o.sym === 'skip' || o.sym === 'rev') symbol(ctx, o.sym, '#fbf4e6', 84, '#2a1608');
+    else if (o.sym) { ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowOffsetY = 3; ctx.shadowBlur = 3; symbol(ctx, o.sym, '#fbf4e6', o.sym.length > 1 ? 70 : 96, '#2a1608'); }
+    else if (o.emoji) {
+      ctx.beginPath(); ctx.arc(0, 0, 40, 0, Math.PI * 2); ctx.fillStyle = 'rgba(251,244,230,.92)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#2a1608'; ctx.stroke();
+      ctx.font = '52px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(o.emoji, 0, 3);
+    }
+    ctx.restore();
+    // köşeler: kısa işaret + takım simgesi
+    var cornerFn = function () {
+      ctx.save();
+      if (o.sym === 'skip' || o.sym === 'rev') { ctx.save(); ctx.translate(25, 33); symbol(ctx, o.sym, ink, 24, 'rgba(0,0,0,0)'); ctx.restore(); }
+      else if (o.corner) { ctx.font = '900 ' + (o.corner.length > 1 ? 22 : 30) + 'px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = ink; ctx.fillText(o.corner, 25, 33); }
+      else if (o.emoji) { ctx.font = '20px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(o.emoji, 25, 33); }
+      suit(ctx, o.c, 25, 62, 16);
+      ctx.restore();
+    };
+    cornerFn();
+    ctx.save(); ctx.translate(W, H); ctx.rotate(Math.PI); cornerFn(); ctx.restore();
+    if (o.label) {
+      var lb = o.label.toLocaleUpperCase('tr-TR');
+      var fs = lb.length > 14 ? 10 : 11.5;
+      ctx.font = '700 ' + fs + 'px ' + FONT; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = ink; ctx.fillText(lb, W / 2, H - 24);
+    }
+    return cv.c;
+  }
+
+  KH.Cards = { suit: suit, get: get, url: url, ready: ready, custom: drawCustom, W: W, H: H, ASPECT: H / W };
 })(typeof window !== 'undefined' ? window : globalThis);

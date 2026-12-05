@@ -521,31 +521,43 @@
       case 'footSwap':
         S.rustle(); this.underTable(seat); this.underTable(this.seatByPid[e.partner]);
         return sleep(150);
-      case 'footDrop': {
-        S.tile(); this.shakeT = 200;
-        this.say(e.pid, 'Taş düştü!', 1800, 'bad'); this.setExpr(seat, 'shock', 1800);
-        if (e.by) { this.say(e.by, 'Ayağım bir şeye çarptı…', 1700, 'good'); this.setExpr(this.seatByPid[e.by], 'smug', 1700); }
-        var dp = seat && !seat.local ? this.P(seat.pos.x + seat.dir[0] * 1.2, -1.1, seat.pos.z + seat.dir[2] * 1.2) : { x: this.W / 2, y: this.H - this.localUiH };
-        this.burst(dp.x, dp.y, 10, ['#f4ecd8', '#c9b68a'], 3);
+      case 'footCaught': {
+        S.slap(); this.shakeT = 220;
+        this.say(e.pid, 'Ay! Ayağım!', 1800, 'bad'); this.setExpr(seat, 'shock', 1800);
+        if (e.by) { this.say(e.by, 'Yakaladım bu ayağı!', 1900, 'good'); this.setExpr(this.seatByPid[e.by], 'smug', 1900); }
+        if (this.onFootReset) this.onFootReset(e.pid);
         return sleep(500);
       }
+      case 'footBlock':
+        S.rustle(); this.shakeT = 120;
+        this.say(e.pid, 'Hıh! Biri ayağımı itti.', 1500, 'bad');
+        if (e.by) this.say(e.by, '(masanın altında tekme)', 1400, 'good');
+        if (this.onFootReset) this.onFootReset(e.pid);
+        return sleep(200);
       case 'footCat':
         S.meow(); if (this.cat) { this.cat.happy = 1; }
-        this.say(e.pid, 'Kedi taşı kaptı!!', 2000, 'bad'); this.setExpr(seat, 'shock', 2000);
-        return sleep(500);
+        this.say(e.pid, 'Pisi! Ayağımı bırak!', 1700, 'bad'); this.setExpr(seat, 'shock', 1500);
+        if (this.onFootReset) this.onFootReset(e.pid);
+        return sleep(200);
       case 'footCross':
         S.rustle();
         this.say(e.pid, 'Bu ayak kimin?!', 1800, 'bad'); this.say(e.other, 'Yanlış ayak!', 1800, 'bad');
         this.setExpr(seat, 'shock', 1800); this.setExpr(this.seatByPid[e.other], 'shock', 1800);
         return sleep(400);
+      case 'footTangle':
+        S.rustle();
+        this.say(e.pid, 'Ayaklar dolandı!', 1600, 'bad'); if (e.other) this.say(e.other, 'Çek ayağını!', 1600, 'bad');
+        if (this.onFootReset) { this.onFootReset(e.pid); if (e.other) this.onFootReset(e.other); }
+        return sleep(300);
       case 'footSpill':
         S.glass(); this.shakeT = 300;
         this.seats.forEach(function (s) { s.glass.level = 0; s.glass.jump = 1; });
-        this.waiterSay = { text: 'Ayağıma bastınız! Çaylar döküldü!', until: this.time + 2600 };
+        this.waiterSay = { text: 'Ayağıma bastınız! Çaylar döküldü! Bakayım şu masaya…', until: this.time + 2600 };
         this.callWaiter();
+        if (this.onFootReset) { this.onFootReset(e.pid); if (e.other) this.onFootReset(e.other); }
         return sleep(500);
       case 'footEnd':
-        if (seat && !seat.local) this.say(e.pid, '(hışırtı kesildi)', 1200);
+        if (seat && !seat.local) this.say(e.pid, e.back ? '(ayağını geri çekti)' : '(hışırtı kesildi)', 1200);
         return sleep(60);
       case 'smoke':
         if (seat) { seat.smokeUntil = this.time + e.ms; this.setExpr(seat, 'smug', e.ms); }
@@ -876,8 +888,7 @@
       var me = v.players[v.me];
       this.uv.drawKnees(ctx, kr, t, me.avatar);
       var g = (v.footGames || []).filter(function (x) { return x.pid === me.id; })[0];
-      var left = g ? Math.max(0, g.left - (Date.now() - this.viewAt)) / 1000 : 0;
-      this.hint2(ctx, '🦶 Taş ayak parmaklarında · körlemesine eşine uzan (fare: yön ve uzaklık) · ' + left.toFixed(1) + ' sn · Esc', W / 2, kr.y + 18);
+      this.hint2(ctx, '🦶 Taş ayak parmaklarında · körlemesine eşine uzan (fare: yön ve uzaklık) · eşin alana kadar bekler · Esc: ayağını çek', W / 2, kr.y + 18);
     }
     // gelen ayaklar: ıstakanın hemen arkasından yükselir (üst katmanda, düğmelerin üstünde)
     var fx = this.fxCtx;

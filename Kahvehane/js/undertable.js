@@ -28,8 +28,8 @@
   UnderView.prototype.pidx = function (pid) { for (var i = 0; i < this.players.length; i++) if (this.players[i].id === pid) return i; return -1; };
 
   // mod başlarken ayağımın yerini al
-  UnderView.prototype.begin = function () {
-    var me = this.footOf(this.opts.me) || { x: 0, z: 1 };
+  UnderView.prototype.begin = function (reset) {
+    var me = (!reset && this.footOf(this.opts.me)) || { x: 0, z: 1 };
     this.myFoot = { x: me.x, z: me.z };
     this.target = { x: me.x, z: me.z };
   };
@@ -109,14 +109,17 @@
       feet.forEach(function (f) {
         var p = self.players[f.pi]; if (!p) return;
         var av = A.normalize(p.avatar);
-        var hp = self.proj(r, f.home.x, f.home.z, 1.3), hk = Math.min(2, hp.s / 300);
-        var still = self.proj(r, f.home.x * 0.95 - 0.16, f.home.z * 0.95);
-        var fp = self.proj(r, f.x, f.z);
+        var hip = { x: f.home.x * 1.15, z: f.home.z * 1.15 };
         var dim = f.pid === me ? 0.6 : 1;
         if (self.replay && self.replay.pid !== f.pid) dim = 0.35;
+        // perspektif: uzaktaki bacak önce
+        var side = { x: -f.home.z, z: f.home.x };   // kalça yanı (sol/sağ bacak ayrımı)
+        var hipL = { x: hip.x + side.x * 0.2, z: hip.z + side.z * 0.2 }, hipR = { x: hip.x - side.x * 0.2, z: hip.z - side.z * 0.2 };
+        var stillP = { x: hipL.x * 0.6, z: hipL.z * 0.6 };
         ctx.save(); ctx.globalAlpha = dim;
-        self.leg(ctx, hp.x - 30 * hk, hp.y, still, av, hk, false);
-        self.leg(ctx, hp.x + 30 * hk, hp.y, fp, av, hk, !!carriers[f.pid]);
+        var sl = Math.hypot(side.x, side.z) || 1, inL = { x: -side.x / sl, z: -side.z / sl }, inR = { x: side.x / sl, z: side.z / sl };
+        self.leg3(ctx, r, hipL, stillP, av, false, 0, inL);
+        var fp = self.leg3(ctx, r, hipR, { x: f.x, z: f.z }, av, !!carriers[f.pid], 0, inR);
         ctx.restore();
         if (self.replay && self.replay.pid === f.pid && self.replay.trail) {
           ctx.save(); ctx.strokeStyle = 'rgba(255,90,70,.85)'; ctx.setLineDash([6, 5]); ctx.lineWidth = 2.5; ctx.beginPath();
@@ -125,7 +128,7 @@
         }
         if (!opts.noLabels) {
           var lbl = (f.pid === me ? 'Sen' : p.name.split(' ').slice(-1)[0]) + (carriers[f.pid] ? ' · taş' : '') + (peek[f.pid] ? ' 👀' : '');
-          tag(ctx, lbl, fp.x, fp.y + 22 * fp.s / 300, f.pid === me ? '#ffd98a' : carriers[f.pid] ? '#ff8fcf' : '#d9c6a2');
+          tag(ctx, lbl, fp.x, fp.y + 30 * fp.s / 300, f.pid === me ? '#ffd98a' : carriers[f.pid] ? '#ff8fcf' : '#d9c6a2');
         }
       });
     }
@@ -196,31 +199,69 @@
   // Dikine kalkmış çıplak ayak (tabanı bize dönük), parmaklar yukarıda; taş başparmakla ikinci parmak arasında
   function bareFootUp(ctx, x, baseY, rise, k, skin, t, withTile) {
     var top = baseY - rise;
-    var w = 44 * k, h = 110 * k;
+    var w = 46 * k, h = 112 * k;
     ctx.save();
     ctx.translate(x, top + h * 0.5);
     ctx.rotate(Math.sin(t / 400) * 0.06);
-    // bilek/paça (ıstakanın arkasında kalır)
-    ctx.fillStyle = shade(skin, -0.12); ctx.strokeStyle = '#2a1b14'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(-w * 0.42, h * 0.2); ctx.lineTo(-w * 0.38, h * 1.2); ctx.lineTo(w * 0.38, h * 1.2); ctx.lineTo(w * 0.42, h * 0.2); ctx.closePath(); ctx.fill(); ctx.stroke();
-    // taban
-    ctx.fillStyle = skin;
-    ctx.beginPath(); ctx.ellipse(0, 0, w * 0.55, h * 0.48, 0, 0, TAU); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = shade(skin, 0.18); ctx.beginPath(); ctx.ellipse(0, h * 0.18, w * 0.32, h * 0.16, 0, 0, TAU); ctx.fill();
-    ctx.fillStyle = shade(skin, 0.12); ctx.beginPath(); ctx.ellipse(-w * 0.05, -h * 0.16, w * 0.36, h * 0.13, 0, 0, TAU); ctx.fill();
-    // parmaklar
-    var toes = [[-w * 0.36, -h * 0.5, 0.2], [-w * 0.1, -h * 0.56, 0.17], [w * 0.12, -h * 0.53, 0.15], [w * 0.3, -h * 0.47, 0.13], [w * 0.44, -h * 0.38, 0.11]];
+    ctx.lineJoin = 'round';
+    // bilek (ıstakanın arkasında kalır)
+    var gl = ctx.createLinearGradient(-w * 0.45, 0, w * 0.45, 0);
+    gl.addColorStop(0, shade(skin, -0.35)); gl.addColorStop(0.5, shade(skin, -0.08)); gl.addColorStop(1, shade(skin, -0.4));
+    ctx.fillStyle = gl; ctx.strokeStyle = 'rgba(42,24,14,.8)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(-w * 0.36, h * 0.25); ctx.quadraticCurveTo(-w * 0.44, h * 0.7, -w * 0.4, h * 1.25); ctx.lineTo(w * 0.4, h * 1.25); ctx.quadraticCurveTo(w * 0.44, h * 0.7, w * 0.36, h * 0.25); ctx.closePath(); ctx.fill(); ctx.stroke();
+    // parmaklar (tabanın arkasından taşar)
+    var toes = [[-w * 0.3, -h * 0.47, w * 0.17, w * 0.22, -0.12], [-w * 0.04, -h * 0.505, w * 0.12, w * 0.15, 0], [w * 0.15, -h * 0.485, w * 0.11, w * 0.14, 0.12], [w * 0.31, -h * 0.44, w * 0.1, w * 0.125, 0.25], [w * 0.44, -h * 0.36, w * 0.085, w * 0.11, 0.4]];
     toes.forEach(function (tt, i) {
-      var wig = Math.sin(t / 90 + i) * 1.5 * k;
-      ctx.fillStyle = skin; ctx.beginPath(); ctx.ellipse(tt[0], tt[1] + wig, w * tt[2], w * tt[2] * 1.25, 0, 0, TAU); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,.45)'; ctx.beginPath(); ctx.ellipse(tt[0], tt[1] - w * tt[2] * 0.6 + wig, w * tt[2] * 0.45, w * tt[2] * 0.3, 0, 0, TAU); ctx.fill();
+      var wig = Math.sin(t / 90 + i * 1.3) * 1.4 * k;
+      ctx.save(); ctx.translate(tt[0], tt[1] + wig); ctx.rotate(tt[4]);
+      var tg = ctx.createRadialGradient(-tt[2] * 0.2, -tt[3] * 0.25, 1, 0, 0, tt[3] * 1.1);
+      tg.addColorStop(0, shade(skin, 0.22)); tg.addColorStop(0.7, shade(skin, 0.05)); tg.addColorStop(1, shade(skin, -0.2));
+      ctx.fillStyle = tg; ctx.strokeStyle = 'rgba(42,24,14,.75)'; ctx.lineWidth = 1.3;
+      ctx.beginPath(); ctx.ellipse(0, 0, tt[2], tt[3], 0, 0, TAU); ctx.fill(); ctx.stroke();
+      // parmak ucu yastığı
+      ctx.fillStyle = 'rgba(255,175,160,.28)'; ctx.beginPath(); ctx.ellipse(0, -tt[3] * 0.2, tt[2] * 0.6, tt[3] * 0.5, 0, 0, TAU); ctx.fill();
+      ctx.restore();
     });
+    // taban: topuk dar, iç kemer girintili, ön taraf geniş
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.5);
+    ctx.bezierCurveTo(w * 0.24, h * 0.5, w * 0.34, h * 0.38, w * 0.34, h * 0.22);
+    ctx.bezierCurveTo(w * 0.36, h * 0.02, w * 0.5, -h * 0.1, w * 0.52, -h * 0.24);
+    ctx.bezierCurveTo(w * 0.54, -h * 0.32, w * 0.4, -h * 0.4, w * 0.2, -h * 0.4);
+    ctx.bezierCurveTo(w * 0.0, -h * 0.42, -w * 0.3, -h * 0.42, -w * 0.46, -h * 0.34);
+    ctx.bezierCurveTo(-w * 0.58, -h * 0.26, -w * 0.52, -h * 0.1, -w * 0.32, h * 0.04);
+    ctx.bezierCurveTo(-w * 0.22, h * 0.14, -w * 0.32, h * 0.3, -w * 0.3, h * 0.38);
+    ctx.bezierCurveTo(-w * 0.26, h * 0.48, -w * 0.14, h * 0.5, 0, h * 0.5);
+    ctx.closePath();
+    var sg = ctx.createRadialGradient(-w * 0.05, -h * 0.05, w * 0.1, 0, 0, h * 0.62);
+    sg.addColorStop(0, shade(skin, 0.2)); sg.addColorStop(0.6, shade(skin, 0.08)); sg.addColorStop(1, shade(skin, -0.22));
+    ctx.fillStyle = sg; ctx.fill();
+    ctx.strokeStyle = 'rgba(42,24,14,.85)'; ctx.lineWidth = 1.6; ctx.stroke();
+    ctx.save(); ctx.clip();
+    // topuk ve tarak yastıkları (pembemsi)
+    ctx.fillStyle = 'rgba(255,165,150,.26)';
+    ctx.beginPath(); ctx.ellipse(0, h * 0.33, w * 0.26, h * 0.15, 0, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(-w * 0.02, -h * 0.25, w * 0.44, h * 0.11, 0.05, 0, TAU); ctx.fill();
+    // iç kemer gölgesi
+    ctx.fillStyle = 'rgba(90,45,25,.14)'; ctx.beginPath(); ctx.ellipse(-w * 0.34, h * 0.03, w * 0.16, h * 0.17, 0, 0, TAU); ctx.fill();
+    // çizgiler/kırışıklar
+    ctx.strokeStyle = 'rgba(110,60,35,.22)'; ctx.lineWidth = 1;
+    [[-0.3, -0.1, 0.25, -0.16], [-0.25, 0.02, 0.2, -0.04], [-0.1, 0.16, 0.12, 0.12]].forEach(function (c) { ctx.beginPath(); ctx.moveTo(w * c[0], h * c[1]); ctx.quadraticCurveTo(0, h * (c[1] + c[3]) / 2 + 4 * k, w * c[2], h * c[3]); ctx.stroke(); });
+    // parmak dipleri çizgisi
+    ctx.strokeStyle = 'rgba(110,60,35,.35)'; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(-w * 0.44, -h * 0.36); ctx.quadraticCurveTo(0, -h * 0.4, w * 0.44, -h * 0.33); ctx.stroke();
+    ctx.restore();
     var box = null;
     if (withTile) {
-      ctx.save(); ctx.translate(-w * 0.23, -h * 0.66); ctx.rotate(-0.12);
+      ctx.save(); ctx.translate(-w * 0.16, -h * 0.6); ctx.rotate(-0.1);
       var tw = 30 * k, th = 42 * k;
       ctx.shadowColor = 'rgba(255,214,120,.8)'; ctx.shadowBlur = 10;
       ctx.drawImage(T.get(null), -tw / 2, -th, tw, th);
+      ctx.restore();
+      // taşı tutan başparmak önde
+      ctx.save(); ctx.translate(toes[0][0], toes[0][1] + 2 * k); ctx.rotate(toes[0][4]);
+      ctx.fillStyle = shade(skin, 0.1); ctx.strokeStyle = 'rgba(42,24,14,.75)'; ctx.lineWidth = 1.3;
+      ctx.beginPath(); ctx.ellipse(0, 0, toes[0][2], toes[0][3] * 0.9, 0, 0, TAU); ctx.fill(); ctx.stroke();
       ctx.restore();
     }
     ctx.restore();
@@ -229,40 +270,196 @@
   }
   UnderView.bareFootUp = bareFootUp;
 
-  // Masa altında bacak + çıplak ayak (yukarıdan bakış)
-  UnderView.prototype.leg = function (ctx, hx, hy, fp, av, hk, carrying) {
-    var k = fp.s / 300 * 1.5;
-    var ax = fp.x, ay = fp.y - 14 * k;
-    var dx = ax - hx, dy = ay - hy, L = Math.sqrt(dx * dx + dy * dy) || 1, nx = -dy / L, ny = dx / L;
-    var wh = 36 * hk, wa = 13 * k, mx = (hx + ax) / 2 + nx * 8 * k, my = (hy + ay) / 2 + ny * 8 * k;
-    var col = shade(av.outfitColor || '#5a4636', -0.25);
+  // Masa altında oturan birinin bacağı: kalça → diz → bilek, pantolon + çıplak ayak (gerçekçi, perspektifli)
+  var THIGH = 0.62, SHIN = 0.8, HIPY = 0.82, HEMY = 0.2, ANKY = 0.1;
+  UnderView.prototype.leg3 = function (ctx, r, hip, foot, av, carrying, side, inner) {
+    var hx = hip.x, hz = hip.z, fx = foot.x, fz = foot.z;
+    var dx = fx - hx, dz = fz - hz, d = Math.sqrt(dx * dx + dz * dz) || 1e-3;
+    var ux = dx / d, uz = dz / d;
+    var dy = HIPY - ANKY;
+    var D = Math.sqrt(d * d + dy * dy), Lt = THIGH, Ls = SHIN;
+    var reach = Math.min(D, Lt + Ls - 1e-3);
+    var a = (Lt * Lt - Ls * Ls + reach * reach) / (2 * reach), h = Math.sqrt(Math.max(0, Lt * Lt - a * a));
+    var ex = d / D, ey = -dy / D, nx = -ey, ny = ex;
+    var kh = ex * a + nx * h, kv = ey * a + ny * h;
+    var knee = { x: hx + ux * kh + side * 0.06, z: hz + uz * kh, y: HIPY + kv };
+    // paça: dizden bileğe giden çizginin sonuna yakın
+    var hemT = (knee.y - HEMY) / Math.max(0.05, knee.y - ANKY);
+    var hem = { x: knee.x + (fx - knee.x) * hemT, z: knee.z + (fz - knee.z) * hemT, y: HEMY };
+    var P0 = this.proj(r, hx + side * 0.1, hz, HIPY), P1 = this.proj(r, knee.x, knee.z, knee.y), P3 = this.proj(r, hem.x, hem.z, hem.y), P2 = this.proj(r, fx, fz, ANKY);
+    var k0 = P0.s / 300, k1 = P1.s / 300, k3 = P3.s / 300, k2 = P2.s / 300;
+    var col = shade(av.outfitColor || '#5a4636', -0.22), skin = av.skin || '#e2aa7c';
+    // ayak yönü: bacağın uzandığı yöne, biraz dışa açık
+    var inn = inner || { x: 0, z: 0 };
+    var fdx = ux * 0.9 - inn.x * 0.25, fdz = uz * 0.9 - inn.z * 0.25, fl = Math.hypot(fdx, fdz) || 1;
+    fdx /= fl; fdz /= fl;
+    var lat = { x: -fdz, z: fdx };
+    var bigSide = (lat.x * inn.x + lat.z * inn.z) >= 0 ? 1 : -1;   // başparmak bacak arasına bakar
+    var toeP = this.proj(r, fx + fdx * 0.3, fz + fdz * 0.3, 0.03);
+    var footFirst = toeP.s < P2.s;   // parmaklar daha uzaktaysa ayak bacağın arkasında kalır
     ctx.save();
-    var g = ctx.createLinearGradient(hx + nx * wh, hy + ny * wh, hx - nx * wh, hy - ny * wh);
-    g.addColorStop(0, shade(col, -0.35)); g.addColorStop(0.45, col); g.addColorStop(1, shade(col, -0.45));
-    ctx.beginPath();
-    ctx.moveTo(hx + nx * wh, hy + ny * wh);
-    ctx.quadraticCurveTo(mx + nx * (wh + wa) / 2, my + ny * (wh + wa) / 2, ax + nx * wa, ay + ny * wa);
-    ctx.lineTo(ax - nx * wa, ay - ny * wa);
-    ctx.quadraticCurveTo(mx - nx * (wh + wa) / 2, my - ny * (wh + wa) / 2, hx - nx * wh, hy - ny * wh);
-    ctx.closePath();
-    ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = '#1a0f09'; ctx.lineWidth = 2; ctx.stroke();
-    // gölge
-    ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.beginPath(); ctx.ellipse(fp.x, fp.y + 5 * k, 34 * k, 9 * k, 0, 0, TAU); ctx.fill();
-    // çıplak ayak (ayakkabı yok: taş parmak arasında taşınır)
-    var skin = av.skin || '#e2aa7c';
-    ctx.fillStyle = skin; ctx.strokeStyle = '#2a1b14'; ctx.lineWidth = 1.6;
-    ctx.beginPath(); ctx.ellipse(fp.x + 4 * k, fp.y - 4 * k, 26 * k, 12 * k, 0, 0, TAU); ctx.fill(); ctx.stroke();
-    for (var i = 0; i < 5; i++) {
-      var tx = fp.x + 26 * k + Math.cos(-0.9 + i * 0.42) * 6 * k, ty = fp.y - 4 * k + Math.sin(-0.9 + i * 0.42) * 12 * k;
-      ctx.beginPath(); ctx.ellipse(tx, ty, (i === 0 ? 5 : 3.6) * k, (i === 0 ? 4.4 : 3.2) * k, 0, 0, TAU); ctx.fill(); ctx.stroke();
-    }
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    // yer gölgesi
+    var sg = ctx.createRadialGradient(P2.x, P2.y + 4 * k2, 2, P2.x, P2.y + 4 * k2, 70 * k2);
+    sg.addColorStop(0, 'rgba(0,0,0,.5)'); sg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = sg; ctx.beginPath(); ctx.ellipse(P2.x + (toeP.x - P2.x) * 0.4, P2.y + 6 * k2 + (toeP.y - P2.y) * 0.4, 70 * k2, 20 * k2, 0, 0, TAU); ctx.fill();
+    // sandalye oturağı (kalçanın arkasında)
+    ctx.fillStyle = 'rgba(40,22,12,.85)'; ctx.beginPath(); ctx.ellipse(P0.x, P0.y - 8 * k0, 64 * k0, 15 * k0, 0, 0, TAU); ctx.fill();
+    var self = this;
+    var drawFoot = function () { self.bareFoot(ctx, r, fx, fz, fdx, fdz, bigSide, skin, carrying); };
+    if (footFirst) drawFoot();
+    // bilek (paçadan ayağa uzanan çıplak deri)
+    var Ak = this.proj(r, fx - fdx * 0.02, fz - fdz * 0.02, ANKY + 0.03);
+    skinLimb(ctx, P3, Ak, 26 * k3, 24 * k2, skin);
+    // pantolon: kalçadan paçaya tek parça, dizde yumuşak kırılma
+    trouser(ctx, P0, P1, P3, 70 * k0, 52 * k1, 44 * k3, col);
+    if (!footFirst) drawFoot();
+    ctx.restore();
+    return P2;
+  };
+  // Çıplak ayak: taban hattı yere, üst yüzey kemer profiline göre kalkık; parmaklar ve tırnaklar
+  UnderView.prototype.bareFoot = function (ctx, r, ax, az, fdx, fdz, bs, skin, carrying) {
+    var self = this, lx = -fdz * bs, lz = fdx * bs;    // lat: + başparmak tarafı
+    var W = function (u, v, y) { return self.proj(r, ax + fdx * u + lx * v, az + fdz * u + lz * v, y); };
+    // taban hattı (u: topuktan parmağa, v: yan)
+    var O = [[-0.075, 0], [-0.068, 0.03], [-0.04, 0.046], [0.04, 0.036], [0.12, 0.05], [0.2, 0.066], [0.25, 0.064], [0.27, 0.035], [0.265, 0], [0.255, -0.035], [0.235, -0.062], [0.17, -0.068], [0.06, -0.06], [-0.04, -0.05], [-0.068, -0.03]];
+    var hgt = function (u) { return u < -0.03 ? Math.max(0.04, 0.11 - (-0.03 - u) * 1.4) : u < 0.03 ? 0.12 : u < 0.2 ? 0.12 - (u - 0.03) * 0.45 : Math.max(0.025, 0.044 - (u - 0.2) * 0.3); };
+    var inset = function (p, k) { return [p[0] * (1 - k * 0.15) + 0.01 * k, p[1] * (1 - k)]; };
+    O = O.map(function (p) { return [p[0] * 0.9, p[1] * 0.9]; });
+    var bot = O.map(function (p) { return W(p[0], p[1], p[0] < -0.05 ? 0.03 : p[0] < -0.03 ? 0.015 : 0.008); });
+    var top = O.map(function (p) { var q = inset(p, 0.3); return W(q[0], q[1], hgt(p[0] / 0.9)); });
+    var k = W(0.1, 0, 0.05).s / 300;
+    ctx.save();
+    var drawToes = function () {
+    var toes = [[0.236, 0.041, 0.021, 0.032], [0.243, 0.014, 0.015, 0.026], [0.237, -0.008, 0.014, 0.024], [0.227, -0.028, 0.013, 0.022], [0.212, -0.047, 0.011, 0.02]];
+    var tl = toes.map(function (tt, ti) { var c = W(tt[0], tt[1], tt[3] * 0.8); return { c: c, tt: tt, i: ti }; }).sort(function (a, b) { return a.c.s - b.c.s; });
+    tl.forEach(function (o) {
+      var tt = o.tt, c = o.c, back = W(tt[0] - 0.03, tt[1], tt[3] * 0.9), front = W(tt[0] + tt[2], tt[1], tt[3] * 0.4);
+      var rx = Math.max(2, Math.hypot(front.x - back.x, front.y - back.y) * 0.62), ry = tt[2] * c.s * 2.4;
+      var ang = Math.atan2(front.y - back.y, front.x - back.x);
+      ctx.save(); ctx.translate((back.x + front.x) / 2, (back.y + front.y) / 2); ctx.rotate(ang);
+      ctx.fillStyle = skin; ctx.strokeStyle = 'rgba(42,24,14,.8)'; ctx.lineWidth = Math.max(1, 1.2 * k);
+      ctx.beginPath(); ctx.ellipse(0, 0, rx, Math.max(2, ry), 0, 0, TAU); ctx.fill(); ctx.stroke();
+      // tırnak
+      ctx.fillStyle = 'rgba(255,226,214,.85)'; ctx.beginPath(); ctx.ellipse(rx * 0.42, -ry * 0.12, rx * 0.36, Math.max(1, ry * 0.5), 0, 0, TAU); ctx.fill();
+      // eklem kırışığı
+      ctx.strokeStyle = 'rgba(80,40,20,.35)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(-rx * 0.15, -ry * 0.6); ctx.lineTo(-rx * 0.15, ry * 0.6); ctx.stroke();
+      ctx.restore();
+    });
+    };
+    var heelP = W(-0.06, 0, 0.05), toeTip = W(0.25, 0, 0.03);
+    var toesBehind = toeTip.s < heelP.s;
+    if (toesBehind) drawToes();
+    // gövde silueti: taban + üst noktaların dış zarfı, yumuşatılmış
+    var hull = convexHull(bot.concat(top));
+    var hb = W(0.1, 0, 0.0), ht = W(0.05, 0, 0.12);
+    var gs = ctx.createLinearGradient(ht.x, ht.y, hb.x, hb.y);
+    gs.addColorStop(0, shade(skin, -0.02)); gs.addColorStop(0.75, shade(skin, -0.12)); gs.addColorStop(1, shade(skin, -0.32));
+    ctx.fillStyle = gs;
+    smoothPath(ctx, hull); ctx.fill();
+    ctx.strokeStyle = 'rgba(42,24,14,.6)'; ctx.lineWidth = Math.max(1, 1.2 * k); ctx.stroke();
+    // üst yüzey: bilekten parmaklara açık ton
+    var hd = W(0, 0, 0.12), tp = W(0.22, 0, 0.04);
+    var g = ctx.createLinearGradient(hd.x, hd.y, tp.x, tp.y);
+    g.addColorStop(0, shade(skin, -0.02)); g.addColorStop(0.5, shade(skin, 0.09)); g.addColorStop(1, shade(skin, 0.03));
+    ctx.fillStyle = g;
+    smoothPath(ctx, top); ctx.fill();
+    // üst yüzeyin yanlara doğru gölgesi
+    var cL = W(0.12, 0.05, 0.06), cR = W(0.12, -0.05, 0.06);
+    var g2 = ctx.createLinearGradient(cL.x, cL.y, cR.x, cR.y);
+    g2.addColorStop(0, 'rgba(60,30,15,.06)'); g2.addColorStop(0.5, 'rgba(255,240,225,.07)'); g2.addColorStop(1, 'rgba(60,30,15,.1)');
+    ctx.fillStyle = g2; smoothPath(ctx, top); ctx.fill();
+    // tarak kemikleri / tendonlar
+    ctx.strokeStyle = 'rgba(255,240,220,.22)'; ctx.lineWidth = Math.max(1, 2 * k);
+    [0.035, 0.01, -0.015, -0.038].forEach(function (v) { var a0 = W(0.04, v * 0.5, 0.095), a1 = W(0.2, v, 0.045); ctx.beginPath(); ctx.moveTo(a0.x, a0.y); ctx.lineTo(a1.x, a1.y); ctx.stroke(); });
+    // ayak bileği kemiği (dış taraf)
+    var mb = W(-0.005, -0.045, 0.1);
+    ctx.fillStyle = shade(skin, 0.14); ctx.beginPath(); ctx.ellipse(mb.x, mb.y, 7 * k, 5 * k, 0, 0, TAU); ctx.fill();
+    if (!toesBehind) drawToes();
     if (carrying) {
-      ctx.save(); ctx.translate(fp.x + 30 * k, fp.y - 14 * k); ctx.rotate(-0.35);
+      var tc = W(0.26, 0.03, 0.09);
+      ctx.save(); ctx.translate(tc.x, tc.y); ctx.rotate(-0.25);
       ctx.shadowColor = 'rgba(255,143,207,.9)'; ctx.shadowBlur = 10;
-      ctx.drawImage(T.get(null), -9 * k, -24 * k, 18 * k, 25 * k); ctx.restore();
+      var tw = 30 * k, th = 42 * k;
+      ctx.drawImage(T.get(null), -tw / 2, -th, tw, th); ctx.restore();
     }
     ctx.restore();
   };
+  function convexHull(P) {
+    var p = P.map(function (q) { return { x: q.x, y: q.y }; }).sort(function (a, b) { return a.x - b.x || a.y - b.y; });
+    var cr = function (o, a, b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); };
+    var lo = [], up = [];
+    p.forEach(function (q) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); });
+    for (var i = p.length - 1; i >= 0; i--) { var q = p[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+    up.pop(); lo.pop();
+    return lo.concat(up);
+  }
+  function smoothPath(ctx, p) {
+    var n = p.length; if (n < 3) return;
+    ctx.beginPath();
+    ctx.moveTo((p[0].x + p[1].x) / 2, (p[0].y + p[1].y) / 2);
+    for (var i = 1; i <= n; i++) { var a = p[i % n], b = p[(i + 1) % n]; ctx.quadraticCurveTo(a.x, a.y, (a.x + b.x) / 2, (a.y + b.y) / 2); }
+    ctx.closePath();
+  }
+  // pantolon paçası: kalça, diz, paça; dizde yuvarlak kırılma, kumaş kırışıkları, paça ağzı
+  function trouser(ctx, H, K, M, wH, wK, wM, col) {
+    var d1x = K.x - H.x, d1y = K.y - H.y, L1 = Math.hypot(d1x, d1y) || 1; d1x /= L1; d1y /= L1;
+    var d2x = M.x - K.x, d2y = M.y - K.y, L2 = Math.hypot(d2x, d2y) || 1; d2x /= L2; d2y /= L2;
+    var n1x = -d1y, n1y = d1x, n2x = -d2y, n2y = d2x;
+    var nkx = n1x + n2x, nky = n1y + n2y, nl = Math.hypot(nkx, nky) || 1; nkx /= nl; nky /= nl;
+    var r1 = Math.min(wK * 1.1, L1 * 0.4), r2 = Math.min(wK * 1.1, L2 * 0.4);
+    var pts = function (s) {
+      return {
+        h: [H.x + n1x * wH * s, H.y + n1y * wH * s],
+        a: [K.x - d1x * r1 + n1x * wK * s, K.y - d1y * r1 + n1y * wK * s],
+        c: [K.x + nkx * wK * s * 1.08, K.y + nky * wK * s * 1.08],
+        b: [K.x + d2x * r2 + n2x * wK * s, K.y + d2y * r2 + n2y * wK * s],
+        cf: [K.x + d2x * L2 * 0.45 + n2x * (wK * 0.55 + wM * 0.5) * s, K.y + d2y * L2 * 0.45 + n2y * (wK * 0.55 + wM * 0.5) * s],
+        m: [M.x + n2x * wM * s, M.y + n2y * wM * s]
+      };
+    };
+    var L = pts(1), R = pts(-1);
+    var ax = M.x - H.x, ay = M.y - H.y, al = Math.hypot(ax, ay) || 1, px = -ay / al, py = ax / al, wmax = Math.max(wH, wK);
+    var g = ctx.createLinearGradient(K.x + px * wmax, K.y + py * wmax, K.x - px * wmax, K.y - py * wmax);
+    g.addColorStop(0, shade(col, -0.42)); g.addColorStop(0.35, shade(col, 0.05)); g.addColorStop(0.55, shade(col, 0.1)); g.addColorStop(1, shade(col, -0.5));
+    ctx.beginPath();
+    ctx.moveTo(L.h[0], L.h[1]); ctx.lineTo(L.a[0], L.a[1]); ctx.quadraticCurveTo(L.c[0], L.c[1], L.b[0], L.b[1]); ctx.quadraticCurveTo(L.cf[0], L.cf[1], L.m[0], L.m[1]);
+    ctx.quadraticCurveTo(M.x + d2x * wM * 0.25, M.y + d2y * wM * 0.25, R.m[0], R.m[1]);
+    ctx.quadraticCurveTo(R.cf[0], R.cf[1], R.b[0], R.b[1]); ctx.quadraticCurveTo(R.c[0], R.c[1], R.a[0], R.a[1]); ctx.lineTo(R.h[0], R.h[1]);
+    ctx.quadraticCurveTo(H.x - d1x * wH * 0.5, H.y - d1y * wH * 0.5, L.h[0], L.h[1]);
+    ctx.closePath();
+    ctx.fillStyle = g; ctx.fill();
+    ctx.strokeStyle = 'rgba(15,8,4,.85)'; ctx.lineWidth = 1.6; ctx.stroke();
+    // ütü çizgisi / dikiş
+    ctx.strokeStyle = 'rgba(255,255,255,.08)'; ctx.lineWidth = Math.max(1, wK * 0.08);
+    ctx.beginPath(); ctx.moveTo(H.x + n1x * wH * 0.15, H.y + n1y * wH * 0.15); ctx.quadraticCurveTo(K.x + nkx * wK * 0.2, K.y + nky * wK * 0.2, M.x + n2x * wM * 0.1, M.y + n2y * wM * 0.1); ctx.stroke();
+    // diz kırışıkları (iç büküm tarafında)
+    var cross = d1x * d2y - d1y * d2x, inS = cross > 0 ? -1 : 1;
+    ctx.strokeStyle = 'rgba(0,0,0,.28)'; ctx.lineWidth = Math.max(1, wK * 0.07);
+    for (var i = 0; i < 3; i++) {
+      var o = (i - 1) * wK * 0.35, sx = K.x + (d1x + d2x) * o * 0.5 + nkx * wK * 0.85 * inS, sy = K.y + (d1y + d2y) * o * 0.5 + nky * wK * 0.85 * inS;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(sx - nkx * wK * 0.35 * inS + d1x * 4, sy - nky * wK * 0.35 * inS + d1y * 4, sx - nkx * wK * 0.7 * inS, sy - nky * wK * 0.7 * inS); ctx.stroke();
+    }
+    // dizin dış tarafında ışık
+    ctx.strokeStyle = 'rgba(255,240,220,.1)'; ctx.lineWidth = Math.max(1, wK * 0.25);
+    ctx.beginPath(); ctx.arc(K.x - nkx * wK * 0.2 * inS, K.y - nky * wK * 0.2 * inS, wK * 0.55, Math.atan2(-nky * inS, -nkx * inS) - 0.8, Math.atan2(-nky * inS, -nkx * inS) + 0.8); ctx.stroke();
+    // paça ağzı
+    ctx.save(); ctx.translate(M.x, M.y); ctx.rotate(Math.atan2(n2y, n2x));
+    ctx.fillStyle = shade(col, -0.55); ctx.beginPath(); ctx.ellipse(0, 0, wM * 1.02, wM * 0.3, 0, 0, TAU); ctx.fill();
+    ctx.strokeStyle = shade(col, -0.1); ctx.lineWidth = Math.max(1, wM * 0.16); ctx.beginPath(); ctx.ellipse(0, 0, wM * 1.02, wM * 0.3, 0, Math.PI, TAU); ctx.stroke();
+    ctx.restore();
+  }
+  // çıplak bilek
+  function skinLimb(ctx, A0, A1, w0, w1, skin) {
+    var dx = A1.x - A0.x, dy = A1.y - A0.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
+    var g = ctx.createLinearGradient(A0.x + nx * w0, A0.y + ny * w0, A0.x - nx * w0, A0.y - ny * w0);
+    g.addColorStop(0, shade(skin, -0.3)); g.addColorStop(0.45, shade(skin, 0.06)); g.addColorStop(1, shade(skin, -0.35));
+    ctx.beginPath();
+    ctx.moveTo(A0.x + nx * w0, A0.y + ny * w0); ctx.quadraticCurveTo((A0.x + A1.x) / 2 + nx * w1 * 0.9, (A0.y + A1.y) / 2 + ny * w1 * 0.9, A1.x + nx * w1, A1.y + ny * w1);
+    ctx.lineTo(A1.x - nx * w1, A1.y - ny * w1); ctx.quadraticCurveTo((A0.x + A1.x) / 2 - nx * w1 * 0.9, (A0.y + A1.y) / 2 - ny * w1 * 0.9, A0.x - nx * w0, A0.y - ny * w0);
+    ctx.closePath(); ctx.fillStyle = g; ctx.fill();
+    ctx.strokeStyle = 'rgba(42,24,14,.7)'; ctx.lineWidth = 1.2; ctx.stroke();
+  }
 
   UnderView.prototype.drawCat = function (ctx, p, t) {
     var k = p.s / 300;

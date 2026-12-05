@@ -585,7 +585,7 @@
     var w = style === 'iri' ? 10 : style === 'kisik' ? 9 : 9;
     var h = style === 'iri' ? 8 : style === 'badem' ? 5.2 : style === 'kisik' ? 3.4 : style === 'susgun' ? 6 : 6.2;
     if (expr === 'shock') { h += 2.5; }
-    var blink = ex.blink || expr === 'happy';
+    var blink = ex.blink || expr === 'happy' || (ex.gest === 'wink' && side > 0);
     if (blink) {
       ctx.beginPath();
       if (expr === 'happy') { ctx.moveTo(x - w, y + 2); ctx.quadraticCurveTo(x, y - 7, x + w, y + 2); }
@@ -602,6 +602,8 @@
     ctx.fillStyle = '#fffdf8'; ctx.fill();
     ctx.save(); ctx.clip();
     var lx = (ex.lookX || 0) * 3.5, ly = (ex.lookY || 0) * 2;
+    if (ex.gest === 'roll') { var rp = (ex.gp || 0) * Math.PI * 1.6; lx = Math.cos(rp + Math.PI) * 3.2; ly = -2.6 - Math.sin(rp) * 0.8; }
+    if (ex.gest === 'look') { lx = (ex.lookX > 0 ? 1 : -1) * 4.2; ly = 0.6; }
     var ir = style === 'iri' ? 6.2 : 5.2;
     if (expr === 'shock') ir -= 1.2;
     ctx.beginPath(); ctx.arc(x + lx, y + ly, ir, 0, Math.PI * 2);
@@ -656,6 +658,13 @@
       if (expr === 'shock') { inner -= 6; outer -= 5; }
       if (expr === 'sad') { inner -= 4; outer += 2; }
       if (expr === 'smug' && s > 0) { inner -= 3; outer -= 4; }
+      var gw = Math.sin(Math.min(1, (ex.gp || 0) * 1.4) * Math.PI);   // hareketin şiddeti 0..1..0
+      if (ex.gest === 'brow') { inner -= 7 * gw; outer -= 8 * gw; }
+      if (ex.gest === 'brow1' && s > 0) { inner -= 7 * gw; outer -= 10 * gw; }
+      if (ex.gest === 'frown') { inner += 6 * gw; outer -= 2 * gw; }
+      if (ex.gest === 'roll') { inner -= 4; outer -= 3; }
+      if (ex.gest === 'wink' && s > 0) { inner += 3; outer += 2; }
+      if (ex.gest === 'look') { inner -= 3 * gw; outer -= 3 * gw; }
       var th = style === 'kalin' ? 5.5 : style === 'gur' ? 7 : style === 'ince' ? 2.6 : 4;
       ctx.beginPath();
       ctx.moveTo(x0, y + inner);
@@ -950,7 +959,7 @@
     opt = opt || {};
     av = normalize(av);
     var f = FACES[av.face];
-    var ex = { expr: opt.expr || 'normal', blink: !!opt.blink, lookX: opt.lookX || 0, lookY: opt.lookY || 0 };
+    var ex = { expr: opt.expr || 'normal', blink: !!opt.blink, lookX: opt.lookX || 0, lookY: opt.lookY || 0, gest: opt.gest || null, gp: opt.gp || 0 };
     ctx.save();
     ctx.translate(opt.hx || 0, HEAD_Y + (opt.hy || 0));
     if (opt.tilt) ctx.rotate(opt.tilt);
@@ -980,6 +989,22 @@
     drawBrows(ctx, av, f, ex);
     drawHat(ctx, av, f);
     drawGlasses(ctx, av, f);
+    if (ex.gest === 'shh' || ex.gest === 'nose') drawFinger(ctx, av, f, ex);
+    ctx.restore();
+  }
+  // "şşş" (parmak dudakta) ve burun kaşıma için işaret parmağı
+  function drawFinger(ctx, av, f, ex) {
+    var skin = av.skin, nose = ex.gest === 'nose';
+    var wig = nose ? Math.sin((ex.gp || 0) * 40) * 2.5 : 0;
+    var x = nose ? 9 + wig : 0, y = nose ? 4 : f.jy - 16;
+    ctx.save();
+    // yumruk
+    ctx.beginPath(); ctx.ellipse(x + (nose ? 10 : 0), y + 24, 12, 10, 0, 0, Math.PI * 2);
+    ctx.fillStyle = skin; ctx.fill(); stroke(ctx, 2.4);
+    // parmak
+    ctx.beginPath(); ctx.moveTo(x - 4, y + 18); ctx.lineTo(x - 4, y - 6); ctx.quadraticCurveTo(x, y - 12, x + 4, y - 6); ctx.lineTo(x + 4, y + 18); ctx.closePath();
+    ctx.fillStyle = skin; ctx.fill(); stroke(ctx, 2.4);
+    ctx.beginPath(); ctx.moveTo(x - 2.4, y - 5); ctx.quadraticCurveTo(x, y - 8, x + 2.4, y - 5); stroke(ctx, 1.2, rgba(OL, 0.4));
     ctx.restore();
   }
 
