@@ -1,0 +1,513 @@
+/* Kahvehane — 101 Okey kural motoru (saf JS, DOM yok) */
+(function (root) {
+  'use strict';
+
+  var COLORS = ['y', 'b', 'k', 'r'];
+  var COLOR_INFO = {
+    y: { name: 'Sarı', hex: '#cf960b' },
+    b: { name: 'Mavi', hex: '#1f5fbf' },
+    k: { name: 'Siyah', hex: '#1d1d22' },
+    r: { name: 'Kırmızı', hex: '#c62828' }
+  };
+  var DEFAULT_RULES = {
+    katlamali: true,     // çift açma / okeyle bitirme / elden bitirme çarpanı katlar
+    esli: false,         // 4 kişi, karşılıklı eşler
+    hile: true,          // nargile çalma, ayak altı, suçlama
+    openMin: 101,
+    ciftMin: 5,
+    turnSeconds: 45,
+    cheatWindow: 5000,   // suçlama için hile sonrası süre (ms)
+    smokeMs: 4500,       // nargile dumanı süresi
+    smokeCooldown: 15000,
+    penalty: 101
+  };
+
+  function shuffle(a, rng) {
+    rng = rng || Math.random;
+    for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(rng() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; }
+    return a;
+  }
+
+  function buildTiles() {
+    var t = [], id = 0;
+    for (var copy = 0; copy < 2; copy++) COLORS.forEach(function (c) { for (var n = 1; n <= 13; n++) t.push({ id: id++, c: c, n: n }); });
+    t.push({ id: id++, fake: true }); t.push({ id: id++, fake: true });
+    return t;
+  }
+
+  function okeyOf(ind) { return { c: ind.c, n: ind.n === 13 ? 1 : ind.n + 1 }; }
+  function isJoker(st, t) { return !!t && !t.fake && t.c === st.okey.c && t.n === st.okey.n; }
+  function valueOf(st, t) { return t.fake ? { c: st.okey.c, n: st.okey.n } : { c: t.c, n: t.n }; }
+
+  // Bir taş grubunu çözümler: per (aynı sayı farklı renk), seri (aynı renk ardışık), çift.
+  // Döndürür: { type, sum, order:[taşlar görüntü sırasıyla], vals:[{c,n} her biri için] } ya da null
+  function analyzeGroup(st, tiles, want) {
+    var n = tiles.length;
+    if (n < 2) return null;
+    var jok = [], nor = [];
+    tiles.forEach(function (t) { if (isJoker(st, t)) jok.push(t); else nor.push({ t: t, v: valueOf(st, t) }); });
+    if (n === 2) {
+      if (want && want !== 'pair') return null;
+      if (jok.length === 2) return { type: 'pair', sum: 0, order: tiles.slice(), vals: [okeyVal(st), okeyVal(st)] };
+      if (jok.length === 1) return { type: 'pair', sum: nor[0].v.n * 2, order: [nor[0].t, jok[0]], vals: [nor[0].v, nor[0].v] };
+      if (nor[0].v.c === nor[1].v.c && nor[0].v.n === nor[1].v.n) return { type: 'pair', sum: nor[0].v.n * 2, order: [nor[0].t, nor[1].t], vals: [nor[0].v, nor[1].v] };
+      return null;
+    }
+    var best = null;
+    if (!want || want === 'set') {
+      var s = trySet(nor, jok);
+      if (s) best = s;
+    }
+    if (!want || want === 'run') {
+      var r = tryRun(nor, jok);
+      if (r && (!best || r.sum > best.sum)) best = r;
+    }
+    return best;
+  }
+  function okeyVal(st) { return { c: st.okey.c, n: st.okey.n }; }
+
+  function trySet(nor, jok) {
+    var n = nor.length + jok.length;
+    if (n < 3 || n > 4 || !nor.length) return null;
+    var num = nor[0].v.n, cols = {};
+    for (var i = 0; i < nor.length; i++) {
+      if (nor[i].v.n !== num || cols[nor[i].v.c]) return null;
+      cols[nor[i].v.c] = 1;
+    }
+    var free = COLORS.filter(function (c) { return !cols[c]; });
+    var vals = nor.map(function (x) { return x.v; }).concat(jok.map(function (j, k) { return { c: free[k], n: num }; }));
+    return { type: 'set', sum: num * n, order: nor.map(function (x) { return x.t; }).concat(jok), vals: vals };
+  }
+
+  function tryRun(nor, jok) {
+    var n = nor.length + jok.length;
+    if (n < 3 || n > 13 || !nor.length) return null;
+    var c = nor[0].v.c;
+    for (var i = 0; i < nor.length; i++) if (nor[i].v.c !== c) return null;
+    var best = null;
+    // 1, 13'ten sonra (12-13-1) da kullanılabilir: iki yorumu dene
+    [false, true].forEach(function (aceHigh) {
+      var pos = nor.map(function (x) { return { t: x.t, p: (aceHigh && x.v.n === 1) ? 14 : x.v.n }; });
+      pos.sort(function (a, b) { return a.p - b.p; });
+      for (var k = 1; k < pos.length; k++) if (pos[k].p === pos[k - 1].p) return;
+      var lo = pos[0].p, hi = pos[pos.length - 1].p;
+      var gaps = (hi - lo + 1) - pos.length;
+      if (gaps > jok.length) return;
+      var extra = jok.length - gaps;
+      var maxHi = aceHigh ? 14 : 13;
+      if (!aceHigh && lo > 1) maxHi = 14; // en üste "1" eklenebilir
+      var up = Math.min(extra, maxHi - hi); hi += up; extra -= up;
+      var down = Math.min(extra, lo - 1); lo -= down; extra -= down;
+      if (extra > 0) return;
+      if (hi === 14 && lo === 1) return; // 13-1-2 gibi dolanma yok
+      var order = [], vals = [], ji = 0, sum = 0;
+      for (var p = lo; p <= hi; p++) {
+        var found = null;
+        for (var q = 0; q < pos.length; q++) if (pos[q].p === p) found = pos[q].t;
+        var nv = p === 14 ? 1 : p;
+        order.push(found || jok[ji++]);
+        vals.push({ c: c, n: nv });
+        sum += nv;
+      }
+      var res = { type: 'run', sum: sum, order: order, vals: vals };
+      if (!best || res.sum > best.sum) best = res;
+    });
+    return best;
+  }
+
+  // Taş masadaki bir pere/seriye işlenebilir mi? (işlek taş)
+  function addTarget(st, tile) {
+    for (var i = 0; i < st.melds.length; i++) {
+      var m = st.melds[i];
+      if (m.type === 'pair') continue;
+      if (analyzeGroup(st, m.tiles.concat([tile]), m.type)) return m;
+      // okeyi değiştirme
+      if (!isJoker(st, tile)) {
+        var sw = jokerSwap(st, m, tile);
+        if (sw) return m;
+      }
+    }
+    return null;
+  }
+
+  function jokerSwap(st, m, tile) {
+    for (var j = 0; j < m.tiles.length; j++) {
+      if (!isJoker(st, m.tiles[j])) continue;
+      var rest = m.tiles.slice(); rest[j] = tile;
+      var g = analyzeGroup(st, rest, m.type);
+      if (g) return { jokerIdx: j, group: g };
+    }
+    return null;
+  }
+
+  function tileScore(st, t) { return isJoker(st, t) ? 101 : valueOf(st, t).n; }
+
+  // ---------------- oyun ----------------
+  function createGame(opts) {
+    var rng = opts.rng || Math.random;
+    var rules = Object.assign({}, DEFAULT_RULES, opts.rules || {});
+    var tiles = shuffle(buildTiles(), rng);
+    var indIdx = 0;
+    while (tiles[indIdx].fake) indIdx++;
+    var indicator = tiles.splice(indIdx, 1)[0];
+    var st = {
+      kind: 'okey',
+      players: opts.players.map(function (p, i) {
+        return { id: p.id, name: p.name, avatar: p.avatar || null, isBot: !!p.isBot, hand: [], opened: false, openType: null, openValue: 0,
+          score: p.score || 0, lastRound: 0, roundPen: 0, discardedOnce: false, shown: false, team: i % 2,
+          smokeUntil: 0, smokeReady: 0, stoleThisSmoke: false, accuseReady: 0 };
+      }),
+      draw: tiles, indicator: indicator, okey: okeyOf(indicator),
+      discards: opts.players.map(function () { return []; }),
+      melds: [], meldSeq: 1,
+      turn: 0, dir: 1, phase: 'draw', tookDiscard: null, openedAtTurnStart: false,
+      mult: 1, rules: rules, round: opts.round || 1, seq: 0, winner: null, results: null,
+      cheats: [], foot: null, turnNo: 0
+    };
+    Object.defineProperty(st, 'rng', { value: rng, enumerable: false, writable: true });
+    var n = st.players.length;
+    for (var r = 0; r < 21; r++) for (var i = 0; i < n; i++) st.players[i].hand.push(st.draw.pop());
+    var start = opts.startIndex != null ? opts.startIndex : Math.floor(rng() * n);
+    st.players[start].hand.push(st.draw.pop());
+    st.turn = start;
+    st.phase = 'play'; // başlayan 22 taşla doğrudan oynar (taş atar)
+    st.openedAtTurnStart = false;
+    return st;
+  }
+
+  function idxOf(st, pid) { for (var i = 0; i < st.players.length; i++) if (st.players[i].id === pid) return i; return -1; }
+  function nextIdx(st, i) { var n = st.players.length; return (((i + st.dir) % n) + n) % n; }
+  function prevIdx(st, i) { var n = st.players.length; return (((i - st.dir) % n) + n) % n; }
+  function partnerIdx(st, i) { return st.players.length === 4 ? (i + 2) % 4 : -1; }
+
+  function takeTiles(p, ids) {
+    var out = [];
+    for (var i = 0; i < ids.length; i++) {
+      var t = null;
+      for (var j = 0; j < p.hand.length; j++) if (p.hand[j].id === ids[i]) t = p.hand[j];
+      if (!t || out.indexOf(t) >= 0) return null;
+      out.push(t);
+    }
+    return out;
+  }
+  function removeTiles(p, tiles) { p.hand = p.hand.filter(function (t) { return tiles.indexOf(t) < 0; }); }
+
+  // Açma / yeni per doğrulaması
+  function checkGroups(st, pidx, groups, opening) {
+    var p = st.players[pidx];
+    if (!groups || !groups.length) return { error: 'Açılacak per seçmedin.' };
+    var all = [], parsed = [];
+    for (var i = 0; i < groups.length; i++) {
+      var tiles = takeTiles(p, groups[i]);
+      if (!tiles) return { error: 'Taş ıstakanda değil.' };
+      for (var k = 0; k < tiles.length; k++) { if (all.indexOf(tiles[k]) >= 0) return { error: 'Bir taş iki perde kullanılamaz.' }; all.push(tiles[k]); }
+      var g = analyzeGroup(st, tiles);
+      if (!g) return { error: (i + 1) + '. grup geçerli bir per/seri/çift değil.' };
+      parsed.push({ tiles: tiles, g: g });
+    }
+    var pairs = parsed.filter(function (x) { return x.g.type === 'pair'; }).length;
+    if (pairs && pairs !== parsed.length) return { error: 'Çiftlerle perler aynı anda açılamaz.' };
+    var kind = pairs ? 'cift' : 'seri';
+    var sum = parsed.reduce(function (a, x) { return a + x.g.sum; }, 0);
+    if (opening) {
+      if (kind === 'cift' && pairs < st.rules.ciftMin) return { error: 'Çiftten açmak için en az ' + st.rules.ciftMin + ' çift gerekir (' + pairs + ').' };
+      if (kind === 'seri' && sum < st.rules.openMin) return { error: 'Açmak için en az ' + st.rules.openMin + ' gerekir. Şu an: ' + sum + '.' };
+      if (st.tookDiscard != null && all.every(function (t) { return t.id !== st.tookDiscard; })) return { error: 'Yandan aldığın taşı açılışta kullanmalısın.' };
+    } else {
+      if (!p.opened) return { error: 'Önce elini açmalısın.' };
+      if (p.openType === 'cift' && kind !== 'cift') return { error: 'Çiftten açtın; yalnızca çift indirebilirsin.' };
+      if (p.openType === 'seri' && kind === 'cift') return { error: 'Perden açtın; çift indiremezsin.' };
+    }
+    if (all.length === p.hand.length && false) return { error: '' };
+    return { ok: true, parsed: parsed, kind: kind, sum: sum, all: all };
+  }
+
+  function placeMelds(st, pidx, parsed) {
+    return parsed.map(function (x) {
+      var m = { id: st.meldSeq++, owner: pidx, tiles: x.g.order.slice(), type: x.g.type };
+      st.melds.push(m);
+      return m;
+    });
+  }
+
+  function publicMeld(m) { return { id: m.id, owner: m.owner, tiles: m.tiles.slice(), type: m.type }; }
+
+  function apply(st, action) {
+    var events = [];
+    if (!action || !action.type) return { ok: false, error: 'Geçersiz hamle.', events: [] };
+    if (st.phase === 'over') return { ok: false, error: 'El bitti.', events: [] };
+    var now = action.now || Date.now();
+    var pidx = action.pid != null ? idxOf(st, action.pid) : -1;
+    if (pidx < 0 && action.type !== 'footTimeout') return { ok: false, error: 'Oyuncu bulunamadı.', events: [] };
+    var p = st.players[pidx];
+    var err = null;
+    var myTurn = st.turn === pidx;
+    var R = st.rules;
+
+    switch (action.type) {
+      case 'draw': {
+        if (!myTurn || st.phase !== 'draw') { err = 'Şu an taş çekemezsin.'; break; }
+        if (action.from === 'discard') {
+          var pv = prevIdx(st, pidx), pile = st.discards[pv];
+          if (!pile.length) { err = 'Yanda taş yok.'; break; }
+          var tk = pile.pop();
+          p.hand.push(tk);
+          st.tookDiscard = p.opened ? null : tk.id;
+          events.push({ t: 'draw', pid: p.id, from: 'discard', fromPid: st.players[pv].id, tile: tk });
+        } else {
+          if (!st.draw.length) { endRound(st, null, {}, events); break; }
+          var d = st.draw.pop();
+          p.hand.push(d);
+          events.push({ t: 'draw', pid: p.id, from: 'deck', tile: d, secret: true });
+        }
+        st.phase = 'play';
+        st.openedAtTurnStart = p.opened;
+        break;
+      }
+      case 'open': {
+        if (!myTurn || st.phase !== 'play') { err = 'Sıra sende değil.'; break; }
+        if (p.opened) { err = 'Zaten açtın.'; break; }
+        if (st.foot && st.foot.from === pidx) { err = 'Eşinin taşı geri vermesini bekle.'; break; }
+        var c = checkGroups(st, pidx, action.groups, true);
+        if (c.error) { err = c.error; break; }
+        removeTiles(p, c.all);
+        var ms = placeMelds(st, pidx, c.parsed);
+        p.opened = true; p.openType = c.kind; p.openValue = c.sum;
+        st.tookDiscard = null;
+        if (c.kind === 'cift' && R.katlamali) st.mult *= 2;
+        events.push({ t: 'open', pid: p.id, melds: ms.map(publicMeld), sum: c.sum, kind: c.kind, mult: st.mult });
+        if (!p.hand.length) endRound(st, pidx, { elden: !st.openedAtTurnStart }, events);
+        break;
+      }
+      case 'meld': {
+        if (!myTurn || st.phase !== 'play') { err = 'Sıra sende değil.'; break; }
+        var c2 = checkGroups(st, pidx, action.groups, false);
+        if (c2.error) { err = c2.error; break; }
+        removeTiles(p, c2.all);
+        var ms2 = placeMelds(st, pidx, c2.parsed);
+        events.push({ t: 'meld', pid: p.id, melds: ms2.map(publicMeld) });
+        if (!p.hand.length) endRound(st, pidx, {}, events);
+        break;
+      }
+      case 'add': {
+        if (!myTurn || st.phase !== 'play') { err = 'Sıra sende değil.'; break; }
+        if (!p.opened) { err = 'İşlemek için önce elini açmalısın.'; break; }
+        var m = st.melds.filter(function (x) { return x.id === action.meld; })[0];
+        if (!m) { err = 'Per bulunamadı.'; break; }
+        if (m.type === 'pair') { err = 'Çiftlere taş işlenmez.'; break; }
+        var tl = takeTiles(p, action.tiles || []);
+        if (!tl || !tl.length) { err = 'Taş seç.'; break; }
+        var g = analyzeGroup(st, m.tiles.concat(tl), m.type);
+        var swapped = null;
+        if (!g && tl.length === 1) {
+          var sw = jokerSwap(st, m, tl[0]);
+          if (sw) { swapped = m.tiles[sw.jokerIdx]; g = sw.group; }
+        }
+        if (!g) { err = 'Bu taş o pere uymuyor.'; break; }
+        removeTiles(p, tl);
+        if (swapped) p.hand.push(swapped);
+        m.tiles = g.order.slice();
+        events.push({ t: 'add', pid: p.id, meld: publicMeld(m), tiles: tl, swapped: swapped });
+        if (!p.hand.length) endRound(st, pidx, {}, events);
+        break;
+      }
+      case 'discard': {
+        if (!myTurn || st.phase !== 'play') { err = 'Şu an taş atamazsın.'; break; }
+        if (st.foot && st.foot.from === pidx) { err = 'Eşinin taşı geri vermesini bekle.'; break; }
+        var dt = takeTiles(p, [action.tile]);
+        if (!dt) { err = 'Taş ıstakanda değil.'; break; }
+        var tile = dt[0];
+        var finishing = p.hand.length === 1;
+        if (finishing && !p.opened) { err = 'Elini açmadan bitiremezsin.'; break; }
+        if (st.tookDiscard != null && !p.opened) {
+          penalize(st, pidx, R.penalty, 'Yandan aldı, açamadı', events);
+          st.tookDiscard = null;
+        }
+        if (!finishing && isJoker(st, tile)) penalize(st, pidx, R.penalty, 'Okey attı', events);
+        else if (!finishing && st.melds.length && addTarget(st, tile)) penalize(st, pidx, R.penalty, 'İşlek taş attı', events);
+        removeTiles(p, [tile]);
+        st.discards[pidx].push(tile);
+        p.discardedOnce = true;
+        events.push({ t: 'discard', pid: p.id, tile: tile });
+        if (finishing) { endRound(st, pidx, { okey: isJoker(st, tile), elden: !st.openedAtTurnStart }, events); break; }
+        st.turn = nextIdx(st, pidx);
+        st.turnNo++;
+        st.phase = 'draw';
+        st.tookDiscard = null;
+        events.push({ t: 'turn', pid: st.players[st.turn].id });
+        break;
+      }
+      case 'show': {
+        if (p.shown || p.discardedOnce) { err = 'Gösterge yalnızca ilk taşını atmadan gösterilir.'; break; }
+        var has = p.hand.filter(function (t) { return !t.fake && t.c === st.indicator.c && t.n === st.indicator.n; })[0];
+        if (!has) { err = 'Elinde gösterge taşı yok.'; break; }
+        p.shown = true;
+        p.roundPen -= R.penalty;
+        events.push({ t: 'show', pid: p.id, tile: has, bonus: R.penalty });
+        break;
+      }
+      // ---------- hileler ----------
+      case 'smoke': {
+        if (!R.hile) { err = 'Hile kuralları kapalı.'; break; }
+        if (now < p.smokeReady) { err = 'Nargilenin közü tazeleniyor (' + Math.ceil((p.smokeReady - now) / 1000) + ' sn).'; break; }
+        p.smokeUntil = now + R.smokeMs; p.smokeReady = now + R.smokeCooldown; p.stoleThisSmoke = false;
+        events.push({ t: 'smoke', pid: p.id, ms: R.smokeMs });
+        break;
+      }
+      case 'steal': {
+        if (!R.hile) { err = 'Hile kuralları kapalı.'; break; }
+        if (now > p.smokeUntil) { err = 'Çalmak için önce nargileden bir fırt çek; duman seni saklasın.'; break; }
+        if (p.stoleThisSmoke) { err = 'Bir dumanda tek taş!'; break; }
+        var mine = takeTiles(p, [action.tile]);
+        if (!mine) { err = 'Taş ıstakanda değil.'; break; }
+        var give = mine[0], got;
+        if (action.from === 'deck') {
+          if (!st.draw.length) { err = 'Destede taş yok.'; break; }
+          got = st.draw.pop();
+          st.draw.splice(Math.floor(st.rng() * (st.draw.length + 1)), 0, give);
+          removeTiles(p, [give]); p.hand.push(got);
+          events.push({ t: 'steal', pid: p.id, only: p.id, from: 'deck', gave: give, got: got });
+        } else {
+          var vi = idxOf(st, action.from);
+          if (vi < 0 || vi === pidx) { err = 'Kimden çalacağını seç.'; break; }
+          var vp = st.players[vi];
+          if (!vp.hand.length) { err = 'Onun ıstakası boş.'; break; }
+          var ri = Math.floor(st.rng() * vp.hand.length);
+          got = vp.hand[ri];
+          vp.hand[ri] = give;
+          removeTiles(p, [give]); p.hand.push(got);
+          events.push({ t: 'steal', pid: p.id, only: p.id, from: vp.id, gave: give, got: got });
+          events.push({ t: 'robbed', pid: vp.id, only: vp.id, lost: got, got: give });
+        }
+        p.stoleThisSmoke = true;
+        st.cheats.push({ pidx: pidx, at: now, kind: 'nargile' });
+        break;
+      }
+      case 'foot': {
+        if (!R.hile || !R.esli) { err = 'Ayak altı yalnızca eşli oyunda.'; break; }
+        if (st.foot) { err = 'Masanın altı şu an meşgul.'; break; }
+        var pt = partnerIdx(st, pidx);
+        if (pt < 0) { err = 'Eşin yok.'; break; }
+        var ft = takeTiles(p, [action.tile]);
+        if (!ft) { err = 'Taş ıstakanda değil.'; break; }
+        removeTiles(p, ft);
+        st.players[pt].hand.push(ft[0]);
+        st.foot = { from: pidx, to: pt, tile: ft[0], at: now };
+        st.cheats.push({ pidx: pidx, at: now, kind: 'ayak' });
+        events.push({ t: 'foot', pid: p.id, partner: st.players[pt].id });
+        events.push({ t: 'footIn', pid: st.players[pt].id, only: st.players[pt].id, from: p.id, tile: ft[0] });
+        break;
+      }
+      case 'footReturn': {
+        if (!st.foot || st.foot.to !== pidx) { err = 'Geri verilecek taş yok.'; break; }
+        var back = takeTiles(p, [action.tile]);
+        if (!back) { err = 'Taş ıstakanda değil.'; break; }
+        var giver = st.players[st.foot.from];
+        removeTiles(p, back); giver.hand.push(back[0]);
+        st.cheats.push({ pidx: pidx, at: now, kind: 'ayak' });
+        events.push({ t: 'footBack', pid: p.id, partner: giver.id });
+        events.push({ t: 'footGot', pid: giver.id, only: giver.id, tile: back[0] });
+        st.foot = null;
+        break;
+      }
+      case 'accuse': {
+        if (!R.hile) { err = 'Hile kuralları kapalı.'; break; }
+        if (now < p.accuseReady) { err = 'Biraz bekle, durmadan suçlayamazsın.'; break; }
+        var ti = idxOf(st, action.target);
+        if (ti < 0 || ti === pidx) { err = 'Kimi suçladığını seç.'; break; }
+        p.accuseReady = now + 4000;
+        var hit = null;
+        for (var h = st.cheats.length - 1; h >= 0; h--) {
+          var ch = st.cheats[h];
+          if (ch.pidx === ti && now - ch.at <= R.cheatWindow) { hit = ch; break; }
+        }
+        if (hit) {
+          st.cheats = st.cheats.filter(function (x) { return x.pidx !== ti; });
+          penalize(st, ti, R.penalty, 'Hile yaparken yakalandı', events);
+          p.roundPen -= Math.round(R.penalty / 2);
+        } else {
+          penalize(st, pidx, R.penalty, 'Haksız suçlama', events);
+        }
+        events.push({ t: 'accuse', pid: p.id, target: st.players[ti].id, caught: !!hit, kind: hit ? hit.kind : null, bonus: hit ? Math.round(R.penalty / 2) : 0 });
+        break;
+      }
+      default: err = 'Bilinmeyen hamle.';
+    }
+    if (err) return { ok: false, error: err, events: [] };
+    st.seq++;
+    return { ok: true, events: events };
+  }
+
+  function penalize(st, pidx, amount, reason, events) {
+    st.players[pidx].roundPen += amount;
+    events.push({ t: 'penalty', pid: st.players[pidx].id, amount: amount, reason: reason });
+  }
+
+  function handValue(st, p) { return p.hand.reduce(function (a, t) { return a + tileScore(st, t); }, 0); }
+
+  function endRound(st, finisher, o, events) {
+    var R = st.rules, mult = st.mult;
+    if (finisher != null && R.katlamali) { if (o.okey) mult *= 2; if (o.elden) mult *= 2; }
+    else if (finisher != null && o.okey) mult *= 2;
+    var results = st.players.map(function (p, i) {
+      var rs;
+      if (i === finisher) rs = -R.penalty * mult;
+      else if (!p.opened) rs = R.penalty * 2 * mult;
+      else { rs = handValue(st, p) * mult; if (p.openType === 'cift') rs *= 2; }
+      rs += p.roundPen;
+      p.score += rs; p.lastRound = rs;
+      return { pid: p.id, score: rs, total: p.score, opened: p.opened, left: p.hand.length, pen: p.roundPen };
+    });
+    st.phase = 'over';
+    st.winner = finisher;
+    st.foot = null;
+    st.results = { finisher: finisher != null ? st.players[finisher].id : null, mult: mult, okey: !!o.okey, elden: !!o.elden, list: results,
+      teams: R.esli && st.players.length === 4 ? [results[0].total + results[2].total, results[1].total + results[3].total] : null };
+    events.push({ t: 'roundEnd', results: st.results });
+  }
+
+  function viewFor(st, pidx, now) {
+    now = now || Date.now();
+    var me = st.players[pidx];
+    return {
+      kind: 'okey', seq: st.seq, me: pidx, round: st.round,
+      players: st.players.map(function (p) {
+        return { id: p.id, name: p.name, avatar: p.avatar, isBot: p.isBot, count: p.hand.length, opened: p.opened, openType: p.openType, openValue: p.openValue,
+          score: p.score, lastRound: p.lastRound, roundPen: p.roundPen, team: p.team, connected: p.connected !== false,
+          smoking: p.smokeUntil > now, smokeLeft: Math.max(0, p.smokeUntil - now), smokeReadyIn: Math.max(0, p.smokeReady - now), shown: p.shown };
+      }),
+      hand: me ? me.hand.slice() : [],
+      indicator: st.indicator, okey: st.okey,
+      melds: st.melds.map(publicMeld),
+      discards: st.discards.map(function (d) { return { top: d.slice(-3), count: d.length }; }),
+      drawCount: st.draw.length,
+      turn: st.turn, dir: st.dir, phase: st.phase, mult: st.mult,
+      tookDiscard: me && st.turn === pidx ? st.tookDiscard : null,
+      canShow: !!(me && !me.shown && !me.discardedOnce && me.hand.some(function (t) { return !t.fake && t.c === st.indicator.c && t.n === st.indicator.n; })),
+      footIncoming: st.foot && st.foot.to === pidx ? { from: st.players[st.foot.from].id, tile: st.foot.tile } : null,
+      footBusy: !!st.foot,
+      rules: Object.assign({}, st.rules),
+      winner: st.winner, results: st.results
+    };
+  }
+
+  function eventsFor(events, pid) {
+    var out = [];
+    events.forEach(function (e) {
+      if (e.only && e.only !== pid) return;
+      if (e.secret && e.pid !== pid) { var c = Object.assign({}, e); delete c.tile; out.push(c); return; }
+      out.push(e);
+    });
+    return out;
+  }
+
+  var Okey = {
+    COLORS: COLORS, COLOR_INFO: COLOR_INFO, DEFAULT_RULES: DEFAULT_RULES,
+    createGame: createGame, apply: apply, viewFor: viewFor, eventsFor: eventsFor, analyzeGroup: analyzeGroup, addTarget: addTarget,
+    isJoker: isJoker, valueOf: valueOf, idxOf: idxOf, nextIdx: nextIdx, prevIdx: prevIdx, partnerIdx: partnerIdx, tileScore: tileScore,
+    okeyOf: okeyOf, buildTiles: buildTiles, checkGroups: checkGroups, handValue: handValue
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = Okey;
+  root.KH = root.KH || {};
+  root.KH.Okey = Okey;
+})(typeof window !== 'undefined' ? window : globalThis);

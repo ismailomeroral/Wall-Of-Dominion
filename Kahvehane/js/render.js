@@ -330,6 +330,7 @@
       this.drawFlying(ctx, t);
       this.drawFlyingGlasses(ctx, t);
       this.drawTokens(ctx, t);
+      if (this.drawExtras) this.drawExtras(ctx, t, dt);
       this.drawCat(ctx, t, dt);
     } else {
       this.drawTable(ctx, t);
@@ -413,6 +414,7 @@
     poly(ctx, this.ellipsePts(1.9, 1.75, 0.002, 48, 0.1, 0)); ctx.stroke();
     ctx.restore();
     if (!this.view) return;
+    if (!this.noRing) {
     // renk halkası ve yön okları
     var col = E.COLOR_INFO[this.view.color] ? E.COLOR_INFO[this.view.color].hex : '#fff';
     var pulse = this.colorPulse > 0 ? this.colorPulse : 0;
@@ -436,6 +438,7 @@
       ctx.lineTo(tip.x + Math.cos(ang - 2.5) * 9, tip.y + Math.sin(ang - 2.5) * 9); ctx.closePath(); ctx.fill();
     }
     ctx.restore();
+    }
     // sıra ışığı
     var v = this.view;
     if (v.phase !== 'over') {
@@ -805,15 +808,48 @@
     var breath = Math.sin(t / 700 + s.phase) * 1.2 * 0.4;
     var hands = [-1, 1].map(function (side) { return this.handPos(s, side, t); }, this);
     var hp = hands.map(function (h) { return this.P(h.x, h.y, h.z); }, this);
-    // elde tutulan kart yelpazesi
-    var fan = this.P(this.fanWorld(s).x, this.fanWorld(s).y, this.fanWorld(s).z);
-    var cnt = Math.max(0, s.count || 0);
-    var shown = Math.min(cnt, 11);
-    var cw = 0.5 * fan.s, ch = cw * 1.5;
-    var backImg = C.get(null);
     var reaching = !!s.reach;
     var sipping = !!(s.sip && s.sip.holding);
-    var fanX = sipping && !reaching ? hp[1].x - cw * 0.25 : reaching ? hp[0].x + cw * 0.25 : (hp[0].x + hp[1].x) / 2, fanY = sipping && !reaching ? hp[1].y - 2 : reaching ? hp[0].y - 2 : (hp[0].y + hp[1].y) / 2 - ch * 0.1;
+    // 1) kollar (elde tutulanın ARKASINDA kalır)
+    var arms = [-1, 1].map(function (side, i) {
+      var shp = side < 0 ? sh.l : sh.r;
+      var sx = sc.p.x + shp.x * k, sy = sc.p.y + (shp.y + breath) * k;
+      var hx = hp[i].x, hy = hp[i].y;
+      var l1 = 64 * k, l2 = 60 * k;
+      var e1 = A.solveElbow(sx, sy, hx, hy, l1, l2, 1), e2 = A.solveElbow(sx, sy, hx, hy, l1, l2, -1);
+      var score = function (e) { return (e.x - sc.p.x) * side * 1 + (e.y - sy) * 0.6; };
+      var el = score(e1) > score(e2) ? e1 : e2;
+      return { sx: sx, sy: sy, el: el, hx: hx, hy: hy, side: side, i: i };
+    });
+    // uzanan kol masanın üstündeki nesnelerin önünde olmalı; dinlenen kollar yelpazenin arkasında
+    arms.forEach(function (a) { if (!(reaching && a.side > 0)) A.drawArm(ctx, s.avatar, a.sx, a.sy, a.el.x, a.el.y, a.hx, a.hy, k); });
+    // 2) elde tutulan (kart yelpazesi / ıstaka)
+    this.drawHeld(ctx, s, t, hp, hands, { reaching: reaching, sipping: sipping });
+    arms.forEach(function (a) { if (reaching && a.side > 0) A.drawArm(ctx, s.avatar, a.sx, a.sy, a.el.x, a.el.y, a.hx, a.hy, k); });
+    // 3) bardak ve eller en önde
+    var self = this;
+    arms.forEach(function (a) {
+      var ang = Math.atan2(a.hy - a.el.y, a.hx - a.el.x) - Math.PI / 2;
+      if (a.side < 0 && sipping) {
+        var gk = self.P(hands[0].x, hands[0].y, hands[0].z).s / 60;
+        var mouthPhase = hands[0].tilt ? 1 : 0;
+        ctx.save(); ctx.translate(a.hx + 4 * gk, a.hy + 10 * gk); ctx.rotate(-0.15 - mouthPhase * 0.9);
+        glassShape(ctx, gk, 22 * gk, s.glass.level, t, s.glass.ph, false);
+        ctx.restore();
+      }
+      A.drawHand(ctx, s.avatar, a.hx, a.hy, ang, k * 1.05, { prop: a.side < 0 && !reaching && !sipping, open: hands[a.i].open, swing: Math.sin(t / 500) });
+    });
+  };
+
+  Scene.prototype.drawHeld = function (ctx, s, t, hp, hands, st) {
+    var fw = this.fanWorld(s);
+    var fan = this.P(fw.x, fw.y, fw.z);
+    var shown = Math.min(Math.max(0, s.count || 0), 11);
+    var cw = 0.5 * fan.s, ch = cw * 1.5;
+    var backImg = C.get(null);
+    var reaching = st.reaching, sipping = st.sipping;
+    var fanX = sipping && !reaching ? hp[1].x - cw * 0.25 : reaching ? hp[0].x + cw * 0.25 : (hp[0].x + hp[1].x) / 2;
+    var fanY = sipping && !reaching ? hp[1].y - 2 : reaching ? hp[0].y - 2 : (hp[0].y + hp[1].y) / 2 - ch * 0.05;
     var spread = Math.min(1.25, 0.11 * shown);
     ctx.save();
     for (var i = 0; i < shown; i++) {
@@ -824,28 +860,8 @@
       ctx.restore();
     }
     ctx.restore();
-    // kollar
-    var self = this;
-    [-1, 1].forEach(function (side, i) {
-      var shp = side < 0 ? sh.l : sh.r;
-      var sx = sc.p.x + shp.x * k, sy = sc.p.y + (shp.y + breath) * k;
-      var hx = hp[i].x, hy = hp[i].y;
-      var l1 = 64 * k, l2 = 60 * k;
-      var e1 = A.solveElbow(sx, sy, hx, hy, l1, l2, 1), e2 = A.solveElbow(sx, sy, hx, hy, l1, l2, -1);
-      var score = function (e) { return (e.x - sc.p.x) * side * 1 + (e.y - sy) * 0.6; };
-      var el = score(e1) > score(e2) ? e1 : e2;
-      A.drawArm(ctx, s.avatar, sx, sy, el.x, el.y, hx, hy, k);
-      var ang = Math.atan2(hy - el.y, hx - el.x) - Math.PI / 2;
-      if (side < 0 && sipping) {
-        var gk = self.P(hands[0].x, hands[0].y, hands[0].z).s / 60;
-        var mouthPhase = hands[0].tilt ? 1 : 0;
-        ctx.save(); ctx.translate(hx + 4 * gk, hy + 10 * gk); ctx.rotate(-0.15 - mouthPhase * 0.9);
-        glassShape(ctx, gk, 22 * gk, s.glass.level, t, s.glass.ph, false);
-        ctx.restore();
-      }
-      A.drawHand(ctx, s.avatar, hx, hy, ang, k * 1.05, { prop: side < 0 && !reaching && !sipping, open: hands[i].open, swing: Math.sin(t / 500) });
-    });
   };
+
 
   // ---------- isim plakası & balonlar ----------
   Scene.prototype.drawPlate = function (ctx, s, t) {
@@ -883,6 +899,9 @@
     if (p && p.called) icons.push(['✊', '#ffcf6e']);
     if (v.vulnerable === s.idx) icons.push(['!', '#ff6b5a']);
     if (p && p.connected === false) icons.push(['⚡', '#aaa']);
+    if (p && p.opened) icons.push([p.openType === 'cift' ? 'Ç' : 'A', '#7ee0a0']);
+    if (p && p.smoking) icons.push(['💨', '#cfcfcf']);
+    if (v.kind === 'okey' && v.rules && v.rules.esli && v.me >= 0 && p && p.team === v.players[v.me].team) icons.push(['♥', '#ff8fb0']);
     icons.forEach(function (ic, i) {
       var ix = x - w / 2 - 14 - i * 24, iy = y - h / 2;
       ctx.beginPath(); ctx.arc(ix, iy, 11, 0, TAU); ctx.fillStyle = 'rgba(22,12,8,.85)'; ctx.fill();
@@ -1519,4 +1538,5 @@
   Scene.prototype.destroy = function () { cancelAnimationFrame(this.raf); };
 
   KH.Scene = Scene;
+  KH.SceneUtil = { RX: RX, RZ: RZ, K_AV: K_AV, lerp: lerp, easeInOut: easeInOut, easeOut: easeOut, easeOutBack: easeOutBack, rr: rr, sleep: sleep, glassShape: glassShape, hashRand: hashRand, TAU: TAU };
 })(typeof window !== 'undefined' ? window : globalThis);

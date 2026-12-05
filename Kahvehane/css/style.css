@@ -212,3 +212,39 @@ select { background: rgba(0,0,0,.35); color: var(--cream); border: 1px solid rgb
   .actions button { padding: 9px 12px; font-size: 13px; }
   .room-code { font-size: 34px; }
 }
+.hand .card { touch-action: none; }
+.drag-ghost { position: fixed !important; z-index: 50; pointer-events: none; transition: none !important; box-shadow: 0 20px 40px rgba(0,0,0,.6); opacity: .92; }
+.drag-ghost.ok { box-shadow: 0 0 0 3px #ffd678, 0 20px 40px rgba(0,0,0,.6); opacity: 1; }
+.drag-ghost[data-n]::after { content: attr(data-n); position: absolute; top: -12px; right: -12px; width: 28px; height: 28px; border-radius: 50%; background: var(--gold); color: #2a1608; font-weight: 900; display: grid; place-items: center; }
+
+/* ---------- oyun modu seçimi ---------- */
+.mode-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 12px; background: rgba(0,0,0,.25); padding: 5px; border-radius: 12px; }
+.mode-switch button { padding: 10px 8px; background: transparent; font-size: 14px; }
+.mode-switch button.on { background: linear-gradient(180deg, #f3d27a, #c98d2a); color: #2a1608; box-shadow: 0 2px 0 #7a5214; }
+.lobby-mode { margin: -4px 0 12px; font-weight: 800; color: var(--gold2); }
+
+/* ---------- okey ıstakası ---------- */
+#hand.rack-mode { height: auto; display: flex; justify-content: center; padding-bottom: 4px; }
+.rack { --tw: 44px; position: relative; padding: 8px 10px 6px; border-radius: 14px; background: linear-gradient(180deg, #8a4f24, #5a3218); border: 2px solid #2a1608; box-shadow: 0 12px 30px rgba(0,0,0,.55), inset 0 2px 0 rgba(255,255,255,.12); pointer-events: auto; }
+.rack-row { display: grid; grid-template-columns: repeat(15, var(--tw)); gap: 3px; padding: 4px 0 6px; border-bottom: 6px solid #3e2210; margin-bottom: 4px; border-radius: 0 0 4px 4px; }
+.rack-row:last-child { margin-bottom: 0; }
+.slot { width: var(--tw); height: calc(var(--tw) * 1.4); border-radius: 6px; background: rgba(0,0,0,.18); }
+.slot.drop { background: rgba(126,224,160,.35); }
+.tile { position: relative; width: 100%; height: 100%; border-radius: 6px; background-size: cover; background-position: center; box-shadow: 0 3px 0 #b9a37a, 0 5px 8px rgba(0,0,0,.4); cursor: grab; touch-action: none; transition: transform .12s, box-shadow .12s; }
+.tile.sel { transform: translateY(-8px); box-shadow: 0 0 0 3px #ffd678, 0 3px 0 #b9a37a, 0 10px 14px rgba(0,0,0,.45); }
+.tile.new { box-shadow: 0 0 0 2px #7ee0a0, 0 3px 0 #b9a37a, 0 5px 8px rgba(0,0,0,.4); }
+.tile.gone { visibility: hidden; }
+.tile .jk { position: absolute; left: 50%; top: -9px; transform: translateX(-50%); background: #e1b44a; color: #2a1608; font-size: 9px; font-weight: 900; padding: 1px 5px; border-radius: 6px; letter-spacing: .04em; }
+.tile.ghost { position: fixed !important; z-index: 60; pointer-events: none; width: var(--tw); height: calc(var(--tw) * 1.4); transition: none; box-shadow: 0 16px 30px rgba(0,0,0,.6); }
+.tile.ghost.ok { box-shadow: 0 0 0 3px #ffd678, 0 16px 30px rgba(0,0,0,.6); }
+.rack-info { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: #f6e7c8; margin: 0 2px 4px; font-weight: 700; }
+.rack-info .ok { color: #7ee0a0; }
+.foot-banner { position: absolute; left: 50%; transform: translateX(-50%); bottom: 300px; background: rgba(60,20,50,.95); border: 1px solid #ff8fcf; padding: 10px 16px; border-radius: 14px; z-index: 6; display: flex; gap: 10px; align-items: center; font-weight: 700; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+.foot-banner img { width: 30px; height: 42px; }
+.smoke-veil { position: absolute; left: 0; right: 0; bottom: 0; height: 46%; background: linear-gradient(180deg, rgba(200,200,210,0), rgba(200,200,210,.28)); pointer-events: none; display: flex; justify-content: center; align-items: flex-start; }
+.smoke-veil span { margin-top: 10px; background: rgba(30,30,40,.8); padding: 6px 12px; border-radius: 10px; font-size: 13px; font-weight: 700; }
+.okey-res td { padding: 6px 4px; }
+.okey-res th { text-align: left; font-size: 11px; color: var(--muted); padding: 4px; }
+@media (max-width: 760px) { .rack { padding: 6px 4px 4px; } .rack-row { gap: 2px; } }
+
+#screen-game { -webkit-user-select: none; user-select: none; }

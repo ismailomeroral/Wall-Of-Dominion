@@ -44,6 +44,10 @@
 
       <div class="panel play-panel">
         <div class="panel-title"><span>Masaya Otur</span></div>
+        <div class="mode-switch" id="mode-switch" role="tablist">
+          <button type="button" data-mode="kart" class="on">🃏 Son Kart</button>
+          <button type="button" data-mode="okey">🀄 101 Okey</button>
+        </div>
         <div class="mode-card">
           <h3>🤖 Botlara karşı</h3>
           <p>Kahvehanenin müdavimleriyle hemen bir el çevir.</p>
@@ -89,6 +93,7 @@
           </div>
         </div>
         <div class="lobby-status" id="lobby-status">Bağlanıyor…</div>
+        <div class="lobby-mode" id="lobby-mode"></div>
         <div class="seats" id="lobby-seats"></div>
         <div class="lobby-host-tools" id="lobby-host-tools">
           <button class="secondary" id="btn-add-bot" type="button">🤖 Bot ekle</button>
@@ -122,6 +127,8 @@
       </div>
     </div>
     <div class="emote-menu hidden" id="emote-menu"></div>
+    <div class="foot-banner hidden" id="foot-banner"></div>
+    <div class="smoke-veil hidden" id="smoke-veil"><span>💨 Duman seni gizliyor! Bir taş seç, sonra desteye ya da bir rakibe sürükle (ya da düğmeyi kullan).</span></div>
     <div class="target-banner hidden" id="target-banner">
       <div class="tb-text">🎯 Cezayı kime atacaksın? Masadan birine tıkla.</div>
       <div class="tb-chips" id="target-chips"></div>
@@ -147,6 +154,11 @@
 <script src="js/cards.js"></script>
 <script src="js/sfx.js"></script>
 <script src="js/render.js"></script>
+<script src="js/okey.js"></script>
+<script src="js/okeybot.js"></script>
+<script src="js/okeyhost.js"></script>
+<script src="js/tiles.js"></script>
+<script src="js/okeyscene.js"></script>
 <script src="js/net.js"></script>
 <script src="js/main.js"></script>
 </body>

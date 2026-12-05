@@ -91,6 +91,9 @@
       var a = ctx(); if (!a || muted) return;
       for (var i = 0; i < 10; i++) noise(0.11, 140, 0.8, 0.45, 'lowpass'), tone(55, 0.12, 'sine', 0.12, i * 0.13);
     },
+    hookah: function () { var a = ctx(); if (!a || muted) return; for (var i = 0; i < 7; i++) tone(90 + Math.random() * 60, 0.09, 'sine', 0.12, i * 0.09 + Math.random() * 0.04, 60); noise(0.6, 400, 0.5, 0.15, 'lowpass'); },
+    rustle: function () { noise(0.25, 1200, 0.4, 0.25, 'bandpass'); noise(0.2, 600, 0.6, 0.2, 'lowpass'); },
+    tile: function () { tone(1800, 0.05, 'square', 0.03); noise(0.05, 3000, 1, 0.3, 'bandpass'); },
     musicOn: function () { return !!music; },
     toggleMusic: function () { if (music) stopMusic(); else startMusic(); return !!music; },
     click: function () { tone(880, 0.05, 'square', 0.04); },
