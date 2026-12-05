@@ -36,17 +36,18 @@ Ana ekrandaki **🀄 101 Okey** sekmesiyle seçilir (botlu ya da online, 2–4 k
 - **Istaka:** taşlar sürüklenir; araya bırakınca komşular kayarak yer açar. Birden çok taş seçilip birlikte taşınır. Desteden ya da yandan alınan taş ıstakada istenen yuvaya sürüklenebilir. Grupların altında toplamları yazar (seri 30, per 24, çift).
 - **Sıra adımları:** üstte ① Taş al → ② Diz / Aç / İşle → ③ Taş at çubuğu; masada “Desteden al”, “Yandan al”, “Buraya at” işaretleri.
 - **Açılış:** “Aç” önce hangi grupların ineceğini toplamlarıyla gösterir (Enter ile onay). Biri açınca ekranın ortasında büyük duyuru çıkar; her oyuncunun perleri masada kendi bölgesinde “Ad · toplam” etiketiyle durur (tıklayınca büyür).
-- **Hileler (kapatılabilir, hepsinin bekleme süresi var; PC kısayolları parantezde):**
-  - 💨 **Nargile (N):** tüm masa dumana gömülür, herkes sisli görür. İçen kişi taşını desteye ya da bir rakibe sürükleyip değiştirir. Uzanan el dumanda yalnızca gölge olarak görünür ve fare hareketini canlı izler: boşa sürükleyip şaşırtmaca yapılabilir.
-  - 🛡 **Istakanı koru (Space):** eller ıstakanın üstüne; o sırada çalmaya gelen şaplağı yer (+101).
-  - 🌬 **Dumanı dağıt (F):** dumanı kısa süreliğine açar.
-  - 🦶 **Ayak altı (taş seç + A, eşli):** kamera masanın altına kayar, ayak fareyle yürütülür; eşin ayağına değince taşlar takas olur. Eşin dürtünce “Masanın altına bak” çağrısı gelir.
-  - 👀 **Masaya eğil (E):** rakip de masanın altına girip taş taşıyan ayağa çarparak taşı düşürür. Aynı anda iki taş dolaşırsa sürprizler: yanlış kişiye gider, ikisi de düşer, kedi kapar, garsona basılır. Düşen taş +101 ve desteye döner.
-  - ☝️ **Suçla (Q):** son 5 sn içinde hile yapan +101 yer, suçlayan −50 kazanır; haksızsan +101 sen. Her suçlamada **VAR** tekrarı: üstten masa, son 6 sn'nin el ve ayak izleri.
-  - **Şüphe barı:** hile yaptıkça dolar; ≥70 olanın cezası ×2.
-  - **Ocakçı:** ara ara masaya bakar, hileyi o anda görürse kendisi yakalar.
-  - ☕ **Çay defteri (T):** çay iste; el sonunda en çok puanı alan bütün çayları öder.
-  - **Yancı:** “Yancı olarak katıl” ile odaya giren seyirci birinin yanına oturur, onun taşlarını görür, fısıldar, tost söyler (avatarın önüne tost gelir), istediğini (patronu dahil) ispiyonlar; yanılırsa cezayı patronu yer. Botlu oyunda iki NPC yancı oturur.
+- **Hileler (kapatılabilir, hepsinin bekleme süresi var; PC kısayolları ve tıklanabilir yerler parantezde):**
+  - 💨 **Nargile (N / nargileye tıkla):** içen dumanı masaya üfler, masanın üstü 8 sn sise gömülür (ekranın tamamı değil). İçen kişi taşını desteye ya da bir rakibe sürükleyip değiştirir; uzanan el dumanda silik bir gölge olarak fare hareketini izler, boşa sürükleyip şaşırtmaca yapılabilir.
+  - 🛡 **Istakanı koru (Space / ıstakanın üst çıtası):** o sırada çalmaya gelen şaplağı yer (+101).
+  - 🌬 **Dumanı dağıt (F / sise tıkla).**
+  - 🦶 **Ayak altı (taş seç + A, eşli):** masa ve ıstaka biraz yukarı kayar, altta sadece dizlerin görünür; fareyle körlemesine eşine uzanırsın. Eşinin ıstakası sallanır, ayak ıstakasının ardından çıplak ayak olarak yükselir; eş taşı parmak arasından ıstakasına sürükleyip alır (seçili taşı karşılık gider). Ayak bir rakibin yanına giderse o kapıp taşı düşürür.
+  - 👀 **Masaya eğil (E / masanın kenarı):** masa yukarı kayar (üstü görünür, üstündekiler görünmez), altta herkesin çıplak ayakları; taş taşıyan ayağa çarpıp düşür. Aynı anda iki taş dolaşırsa sürprizler: yanlış kişiye gider, ikisi de düşer, kedi kapar, garsona basılır. Düşen taş +101 ve desteye döner.
+  - 🙃 **Ters okey (taş seç + R / sağ tık):** taşı okey diye kapalı koyarsın, açarken/işlerken okey sayılır. Masadaki bütün okeyler zaten ters durur. Kapalı taşta 20 sn'lik halka döner; tıklayıp itiraz eden haklıysa koyan +101 yer (itiraz eden −51), gerçek okeyse itiraz eden +101 yer. Okeyi işleyip alan sahte çıkarırsa da koyan yakalanır.
+  - ☝️ **Suçla (Q / avatara tıkla):** son 5 sn içinde hile yapan +101 yer, suçlayan −51 kazanır; haksızsan +101 sen. Her suçlamada **VAR** tekrarı oyunun içinde oynar: dumansız masa, hileli kolun yolu ya da masa altındaki ayak yeniden gösterilir, ardından HİLE VAR / TEMİZ damgası.
+  - **Şüphe barı:** hile yaptıkça dolar; ≥70 olanın cezası ×2. **Ocakçı** ara ara masaya bakar, hileyi o an görürse yakalar.
+  - ☕ **Çay defteri (T / bardağa tıkla):** el sonunda en çok puanı alan bütün çayları öder.
+  - Botlar artık seyrek hile yapar (birkaç dakikada bir).
+  - **Yancı:** “Yancı olarak katıl” ile odaya giren gerçek oyuncu birinin yanına oturur, onun taşlarını görür, fısıldar, tost söyler, istediğini (patronu dahil) ispiyonlar; yanılırsa cezayı patronu yer. Botlu oyunda yancı yoktur.
 - Telefonda hile düğmeleri sağda simge olarak durur; asıl deneyim PC için tasarlandı.
 
 ## Dosyalar
@@ -66,7 +67,7 @@ Kahvehane/
 ├── js/okeybot.js    Okey botu + otomatik dizme (per arayan DFS)
 ├── js/okeyhost.js   Okey yöneticisi (zamanlayıcı, bot hileleri, ayak altı zaman aşımı)
 ├── js/okeyscene.js  Okey 2.5D sahnesi (ıstakalar, perler, yan taşlar, nargile, sis, el gölgeleri, yancılar, VAR)
-├── js/undertable.js Masa altı mini oyunu (ayak kontrolü, kedi, takas)
+├── js/undertable.js Masa altı görünümleri (eğilince ayaklar, dizler, ıstakaya uzanan ayak)
 ├── js/tiles.js      Okey taşı görselleri
 ├── js/net.js         PeerJS (oda sahibi otoriter) + test için sahte peer (?fakepeer=1)
 ├── js/sfx.js         WebAudio ile sentezlenmiş sesler (dosya yok)

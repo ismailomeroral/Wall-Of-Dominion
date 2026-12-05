@@ -159,6 +159,20 @@
       if (pairs.length >= R.ciftMin && best.sum < R.openMin && st.tookDiscard == null && pairs.length * 2 < p.hand.length) {
         return { type: 'open', pid: p.id, groups: pairs.map(function (pr) { return pr.map(function (t) { return t.id; }); }) };
       }
+      // hile: bir çöp taşı "okey" diye ters koyup açmayı dener (elde bir kez, nadiren)
+      if (R.hile && !p._downTried && best.sum >= R.openMin - 45 && st.tookDiscard == null && rng() < 0.18) {
+        p._downTried = true;
+        var cands = p.hand.filter(function (t) { return !O.isJoker(st, t); });
+        for (var ci = 0; ci < cands.length && ci < 12; ci++) {
+          var w = cands[(ci * 7) % cands.length];
+          var fakeHand = p.hand.map(function (t) { return t === w ? Object.assign({}, t, { down: true }) : t; });
+          var bf = bestMelds(st, fakeHand);
+          var used = bf.list.some(function (m) { return m.tiles.some(function (t) { return t.id === w.id; }); });
+          if (used && bf.sum >= R.openMin && bf.count < p.hand.length) {
+            return { type: 'open', pid: p.id, groups: bf.list.map(function (m) { return m.tiles.map(function (t) { return t.id; }); }), down: [w.id] };
+          }
+        }
+      }
     } else {
       // yeni per indir
       if (p.openType === 'seri') {

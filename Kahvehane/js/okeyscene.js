@@ -11,6 +11,10 @@
     this.smokes = []; this.dust = [];
     KH.Scene.call(this, canvas, opts);
     this.noRing = true;
+    this.uv = new KH.UnderView({});
+    this.underMode = null; this.revealed = {}; this.viewAt = Date.now();
+    this.fxTop = document.getElementById('fxtop');
+    if (this.fxTop) this.fxCtx = this.fxTop.getContext('2d');
     this.localGlass = { x: 3.45, z: 1.05 };
     this.onPrivate = (opts && opts.onPrivate) || function () {};
   }
@@ -33,6 +37,9 @@
     this.bluff = null;
     this.timerStart = performance.now();
     this.meldLayout = this.layoutMelds(view);
+    this.viewAt = Date.now();
+    this.uv.setPlayers(view.players, view.me);
+    this.uv.liveGames = (view.footGames || []).map(function (g) { return g.pid; });
   };
 
   OkeyScene.prototype.idleHand = function (seat, side) {
@@ -67,7 +74,7 @@
     var sc = pose.scale || 1, w = TW * sc, h = TH * sc;
     var c = this.cardCorners(pose, w, h);
     var cz = (c[1].x - c[0].x) * (c[2].y - c[0].y) - (c[1].y - c[0].y) * (c[2].x - c[0].x);
-    var face = tile && cz > 0 && !pose.faceDown;
+    var face = tile && cz > 0 && !pose.faceDown && !(tile.down && !opts.reveal);
     // kalınlık
     var lo = this.cardCorners(Object.assign({}, pose, { y: (pose.y || 0) - 0.05 * sc }), w, h);
     ctx.save();
@@ -75,8 +82,9 @@
     if (opts.shadow !== false) { ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 5 * this.dpr; ctx.shadowOffsetY = 2 * this.dpr; }
     ctx.fillStyle = '#c9b68a'; ctx.fill();
     ctx.restore();
-    if (opts.glow) { ctx.save(); ctx.shadowColor = opts.glow; ctx.shadowBlur = 16 * this.dpr; quad(ctx, T.get(face ? tile : null), c); ctx.restore(); }
-    else quad(ctx, T.get(face ? tile : null), c);
+    var img = T.get(face ? (opts.reveal || tile) : null);
+    if (opts.glow) { ctx.save(); ctx.shadowColor = opts.glow; ctx.shadowBlur = 16 * this.dpr; quad(ctx, img, c); ctx.restore(); }
+    else quad(ctx, img, c);
     return c;
   };
   OkeyScene.prototype.drawCard = function (ctx, card, pose, opts) { return this.drawTile(ctx, card, pose, opts); };
@@ -89,7 +97,7 @@
 
   // ---------- orta: deste + gösterge ----------
   OkeyScene.prototype.drawDeck = function (ctx, t) {
-    var v = this.view; if (!v || !v.indicator) return;
+    var v = this.view; if (!v || !v.indicator || this.hideTop) return;
     var layers = Math.max(1, Math.min(12, Math.ceil(v.drawCount / 5)));
     var top = null;
     for (var i = 0; i < layers; i++) top = this.drawTile(ctx, null, { x: DECK.x, y: i * 0.05, z: DECK.z, yaw: 0.06 }, { shadow: i === 0 });
@@ -171,7 +179,7 @@
   };
 
   OkeyScene.prototype.drawPile = function (ctx) {
-    var v = this.view; if (!v || !v.discards) return;
+    var v = this.view; if (!v || !v.discards || this.hideTop) return;
     var self = this, n = this.seats.length;
     // yan taşlar
     v.discards.forEach(function (d, i) {
@@ -232,11 +240,34 @@
         if (self.hiddenMeldTiles && self.hiddenMeldTiles[t.id]) return;
         var p = bx.poses[k];
         var hl = self.meldHighlight === m.id;
-        var c = self.drawTile(ctx, t, p, { glow: hl ? 'rgba(126,224,160,.95)' : (O.isJoker(v, t) ? 'rgba(255,200,80,.6)' : null) });
+        var rv = self.revealed[t.id] && self.revealed[t.id].until > self.time ? self.revealed[t.id] : null;
+        var glow = hl ? 'rgba(126,224,160,.95)' : rv ? (rv.caught ? 'rgba(255,70,50,.95)' : 'rgba(126,224,160,.95)') : (O.isJoker(v, t) && !t.down ? 'rgba(255,200,80,.6)' : null);
+        var c = self.drawTile(ctx, t, p, { glow: glow, reveal: rv ? rv.tile : null });
         corners = corners.concat(c);
+        if (t.down && !rv) self.downBadge(ctx, t, c, m);
       });
       if (corners.length) { var b = bbox(corners, 6); b.type = 'meld'; b.meld = m.id; self.hitBoxes.push(b); }
     });
+  };
+
+  // Kapalı (ters) okey: itiraz süresi halkası + tıklama alanı
+  OkeyScene.prototype.downBadge = function (ctx, t, c, m) {
+    var left = (t.dl || 0) - (Date.now() - this.viewAt);
+    var cx = (c[0].x + c[1].x + c[2].x + c[3].x) / 4, cy = (c[0].y + c[1].y + c[2].y + c[3].y) / 4;
+    var r = Math.max(7, Math.abs(c[1].x - c[0].x) * 0.42);
+    ctx.save();
+    if (t.mine) {
+      ctx.font = '900 ' + Math.round(r * 1.1) + 'px Inter, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = t.fakeDown ? '#ff8a6a' : '#ffd98a'; ctx.fillText(t.fakeDown ? '🙃' : '★', cx, cy);
+    } else if (left > 0) {
+      var f = Math.min(1, left / ((this.view.rules && this.view.rules.downWindow) || 20000));
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.fillStyle = 'rgba(20,10,5,.55)'; ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + TAU * f); ctx.strokeStyle = '#ffd678'; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.font = '900 ' + Math.round(r * 1.1) + 'px Inter, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffd98a'; ctx.fillText('?', cx, cy + 1);
+      var b = bbox(c, 4); b.type = 'downTile'; b.meld = m.id; b.tile = t.id; b.owner = m.owner; this.hitBoxes.push(b);
+    }
+    ctx.restore();
   };
 
   // ---------- ıstaka ----------
@@ -311,13 +342,23 @@
     ctx.beginPath(); ctx.arc(hx1, hy1, 3.5 * k, 0, TAU); ctx.fillStyle = '#e1b44a'; ctx.fill();
     ctx.restore();
     // duman parçacıkları
-    if (smoker && Math.random() < 0.6) {
-      var sx = smoker.local ? this.W * (0.3 + Math.random() * 0.4) : hx1, sy = smoker.local ? this.H - this.localUiH + 20 : hy1 - 6;
-      this.smokes.push({ x: sx, y: sy, r: (smoker.local ? 30 : 10) * (0.6 + Math.random() * 0.6), vx: (Math.random() - 0.5) * 0.6, vy: -0.3 - Math.random() * 0.5, life: 1, grow: smoker.local ? 1.1 : 0.45 });
-    }
+    // üfleme: dumanı her içen masanın üstüne üfler (herkes için aynı)
+    var self2 = this;
+    this.seats.forEach(function (sm) {
+      if (!(sm.smokeUntil && sm.smokeUntil > t) || Math.random() > 0.45) return;
+      var src;
+      if (sm.local) src = { x: self2.W * (0.4 + Math.random() * 0.2), y: self2.H - self2.localUiH + 10 };
+      else if (sm.screen) src = { x: sm.screen.x + 6 * sm.screen.k, y: sm.screen.y + (A.HEAD_Y + 28) * sm.screen.k };
+      if (!src) return;
+      var tw = self2.P((Math.random() - 0.5) * RX * 1.4, 0.25, (Math.random() - 0.5) * RZ * 1.3);
+      var dur = 900 + Math.random() * 700;
+      self2.smokes.push({ x: src.x, y: src.y, sx: src.x, sy: src.y, tx: tw.x, ty: tw.y, t0: t, dur: dur, r: (sm.local ? 18 : 8) * (0.7 + Math.random() * 0.6), r1: 26 + Math.random() * 30, life: 1 });
+    });
     var keep = [];
     this.smokes.forEach(function (p) {
-      p.x += p.vx; p.y += p.vy; p.r += p.grow; p.life -= dt / 3200;
+      var e = Math.min(1, (t - p.t0) / p.dur), ee = 1 - Math.pow(1 - e, 3);
+      p.x = p.sx + (p.tx - p.sx) * ee + Math.sin(t / 300 + p.sy) * 4; p.y = p.sy + (p.ty - p.sy) * ee - Math.sin(e * Math.PI) * 20;
+      p.r = p.r + (p.r1 * 1.6 - p.r) * 0.03; p.life = e < 1 ? 1 : p.life - dt / 1400;
       if (p.life <= 0) return;
       var g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r);
       g.addColorStop(0, 'rgba(225,225,230,' + (0.45 * p.life) + ')'); g.addColorStop(1, 'rgba(225,225,230,0)');
@@ -516,6 +557,23 @@
       case 'footGot':
         this.onPrivate(e);
         return sleep(100);
+      case 'flip': {
+        var fself = this;
+        this.say(e.pid, e.swap ? 'Bu okey değil ki!' : 'İtiraz! Çevir bakalım!', 1600, 'bad');
+        S.knock();
+        this.revealed[e.tile.id] = { tile: e.tile, caught: e.caught, until: this.time + 2800 };
+        return sleep(1000).then(function () {
+          if (e.caught) {
+            fself.say(e.owner, 'Eyvah… elim kaydı.', 1800, 'bad');
+            fself.setExpr(fself.seatByPid[e.owner], 'shock', 1800); fself.setExpr(seat, 'happy', 1800);
+            var pp = fself.seatScreenPoint(e.owner); fself.burst(pp.x, pp.y, 18, ['#ff6b5a', '#ffd98a'], 4); S.bad();
+          } else {
+            fself.say(e.owner, 'Hakiki okey, buyur!', 1800, 'good');
+            fself.setExpr(seat, 'sad', 1800); fself.setExpr(fself.seatByPid[e.owner], 'smug', 1800); S.good();
+          }
+          return sleep(1500);
+        });
+      }
       case 'accuse': {
         var acc = seat, tgt = this.seatByPid[e.target];
         if (e.yanci) {
@@ -623,11 +681,12 @@
       else if (s.screen) { var sh = A.shoulders(s.avatar); sx = s.screen.x + sh.r.x * s.screen.k; sy = s.screen.y + sh.r.y * s.screen.k; k = s.screen.k * 1.6; }
       else return;
       ctx.save();
-      ctx.filter = 'blur(3px)';
-      ctx.strokeStyle = 'rgba(25,22,28,.7)'; ctx.lineCap = 'round'; ctx.lineWidth = Math.max(10, 22 * k);
+      ctx.filter = 'blur(6px)';
+      var fa = 0.3 * Math.min(1, self.fog * 1.4);
+      ctx.strokeStyle = 'rgba(40,36,44,' + fa + ')'; ctx.lineCap = 'round'; ctx.lineWidth = Math.max(10, 22 * k);
       var mx = (sx + tp.x) / 2 + (tp.y - sy) * 0.15, my = Math.min(sy, tp.y) - 30 * k;
       ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(mx, my, tp.x, tp.y); ctx.stroke();
-      ctx.fillStyle = 'rgba(25,22,28,.78)';
+      ctx.fillStyle = 'rgba(40,36,44,' + (fa * 1.1) + ')';
       ctx.beginPath(); ctx.ellipse(tp.x, tp.y, Math.max(9, 16 * k), Math.max(7, 12 * k), 0, 0, TAU); ctx.fill();
       for (var f = 0; f < 4; f++) { ctx.beginPath(); ctx.ellipse(tp.x - 10 * k + f * 7 * k, tp.y - 12 * k, 3.5 * k + 1, 8 * k + 2, (f - 1.5) * 0.2, 0, TAU); ctx.fill(); }
       ctx.restore();
@@ -652,25 +711,47 @@
 
   OkeyScene.prototype.fogLevel = function (t) {
     var any = this.seats.some(function (s) { return s.smokeUntil && s.smokeUntil > t; });
-    var target = any ? (this.fogClearUntil && this.fogClearUntil > t ? 0.18 : 0.9) : 0;
-    this.fog = this.fog == null ? 0 : this.fog + (target - this.fog) * 0.06;
+    var target = any ? (this.fogClearUntil && this.fogClearUntil > t ? 0.15 : 0.95) : 0;
+    if (this.varPlay) target = 0;
+    var rate = target > (this.fog || 0) ? 0.018 : 0.03;
+    this.fog = this.fog == null ? 0 : this.fog + (target - this.fog) * rate;
     return this.fog;
   };
 
+  // Sis yalnızca masanın üstüne çöker: masa elipsi + yukarı doğru kabaran bulutlar (ekranın tamamı değil)
+  OkeyScene.prototype.tableEllipse = function () {
+    var c = this.P(0, 0, 0), ex = this.P(RX, 0, 0).x - c.x, top = this.P(0, 0, -RZ).y, bot = this.P(0, 0, RZ).y;
+    return { cx: c.x, cy: (top + bot) / 2, rx: ex, ry: (bot - top) / 2 };
+  };
   OkeyScene.prototype.drawFog = function (ctx, t) {
     var f = this.fogLevel(t);
     if (f < 0.02) return;
-    var tex = this.fogTexture(), W = this.W, H = this.H;
+    if (!this.puffs) {
+      this.puffs = [];
+      for (var i = 0; i < 46; i++) {
+        var a = Math.random() * TAU, rr = Math.sqrt(Math.random());
+        this.puffs.push({ x: Math.cos(a) * rr * RX * 0.98, z: Math.sin(a) * rr * RZ * 0.95, y: Math.random() < 0.6 ? 0.1 + Math.random() * 0.35 : 0.45 + Math.random() * 0.55, r: 0.7 + Math.random() * 0.9, ph: Math.random() * 6, sp: 0.4 + Math.random() * 0.8 });
+      }
+    }
+    var E = this.tableEllipse();
     ctx.save();
-    ctx.globalAlpha = f * 0.72; ctx.fillStyle = '#c9c7cc'; ctx.fillRect(0, 0, W, H);
-    ctx.globalAlpha = f;
-    var pat = ctx.createPattern(tex, 'repeat');
-    [[t / 60, t / 90, 1.6], [-t / 45, t / 130, 2.4]].forEach(function (L) {
-      ctx.save(); ctx.translate(L[0] % (256 * L[2]), L[1] % (256 * L[2])); ctx.scale(L[2], L[2]);
-      ctx.fillStyle = pat; ctx.fillRect(-256, -256, W / L[2] + 512, H / L[2] + 512);
-      ctx.restore();
-    });
+    // masa yüzeyini örten yoğun katman
+    ctx.translate(E.cx, E.cy); ctx.scale(1, E.ry / E.rx);
+    var g = ctx.createRadialGradient(0, 0, E.rx * 0.2, 0, 0, E.rx * 1.12);
+    g.addColorStop(0, 'rgba(214,212,218,' + (0.88 * f) + ')'); g.addColorStop(0.78, 'rgba(214,212,218,' + (0.8 * f) + ')'); g.addColorStop(1, 'rgba(214,212,218,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, E.rx * 1.12, 0, TAU); ctx.fill();
     ctx.restore();
+    // kabaran bulutlar (eller ve taşlar görünmesin, yüzler seçilsin)
+    var self = this;
+    this.puffs.forEach(function (p) {
+      var dx = Math.sin(t / 2600 * p.sp + p.ph) * 0.35, dy = Math.sin(t / 1900 * p.sp + p.ph * 2) * 0.06;
+      var q = self.P(p.x + dx, p.y + dy, p.z);
+      var r = p.r * q.s * 0.75;
+      var gg = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, r);
+      gg.addColorStop(0, 'rgba(226,224,230,' + (0.5 * f) + ')'); gg.addColorStop(1, 'rgba(226,224,230,0)');
+      ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, TAU); ctx.fill();
+    });
+    this.fogHit = f > 0.35 ? E : null;
   };
 
   // ================== yancılar ==================
@@ -764,60 +845,144 @@
   // ================== VAR tekrarı ==================
   OkeyScene.prototype.startVar = function (targetPid, name, kind, dur) {
     var now = performance.now();
-    var log = ((this.handLog || {})[targetPid] || []).filter(function (e) { return now - e.t < 6000; });
-    var flog = ((this.footLog || {})[targetPid] || []).filter(function (e) { return now - e.t < 6000; });
-    this.varPlay = { t0: this.time, dur: dur || 3300, log: log, flog: flog, name: name, pid: targetPid, from: now - 6000, to: now, result: null };
+    var log = ((this.handLog || {})[targetPid] || []).filter(function (e) { return now - e.t < 6500 && e.on; });
+    var flog = ((this.footLog || {})[targetPid] || []).filter(function (e) { return now - e.t < 6500; });
+    // ayak gerçekten kıpırdadı mı?
+    var moved = false;
+    for (var i = 1; i < flog.length; i++) if (Math.abs(flog[i].a - flog[0].a) > 0.05 || Math.abs(flog[i].r - flog[0].r) > 0.05) { moved = true; break; }
+    var foot = kind === 'ayak' || (!log.length && moved);
+    this.varPlay = { t0: this.time, dur: dur || 3300, log: log, flog: moved ? flog : [], foot: foot, name: name, pid: targetPid, result: null };
   };
 
+  // Ekran koordinatlarında: masa altı görünümü, dizler, ıstakanın yanından beliren ayaklar
+  OkeyScene.prototype.drawUnderLayer = function (ctx, t, dt) {
+    var W = this.W, H = this.H, cs = this.camShift || 0, v = this.view;
+    var vp = this.varPlay, mode = vp && vp.foot ? 'var' : this.underMode;
+    var want = mode === 'peek' || mode === 'var' ? H * 0.36 : mode === 'knees' ? Math.min(H * 0.2, 180) : 0;
+    this.camShiftTarget = want;
+    this.hideTop = (mode === 'peek' || mode === 'var') && cs > H * 0.2;
+    this.uv.step(t, mode === 'peek' || mode === 'knees');
+    this.underHits = [];
+    if (!v) return;
+    if ((mode === 'peek' || mode === 'var') && cs > 4) {
+      var rim = this.P(0, 0, RZ * 0.9).y - cs;
+      var rect = { x: 0, y: Math.max(0, rim), w: W, h: H - Math.max(0, rim) };
+      this.underRect = rect;
+      if (mode === 'var') this.varFoot(t);
+      this.uv.drawPeek(ctx, rect, t, { live: mode === 'peek', noLabels: mode === 'var' });
+      if (mode === 'peek') this.hint2(ctx, 'Masanın altındasın: fareyle ayağını yürüt, taş taşıyan ayağa çarp! · Esc: doğrul', W / 2, rect.y + 22);
+    } else if (mode === 'knees' && cs > 4) {
+      var kr = { x: 0, y: H - cs, w: W, h: cs };
+      var me = v.players[v.me];
+      this.uv.drawKnees(ctx, kr, t, me.avatar);
+      var g = (v.footGames || []).filter(function (x) { return x.pid === me.id; })[0];
+      var left = g ? Math.max(0, g.left - (Date.now() - this.viewAt)) / 1000 : 0;
+      this.hint2(ctx, '🦶 Taş ayak parmaklarında · körlemesine eşine uzan (fare: yön ve uzaklık) · ' + left.toFixed(1) + ' sn · Esc', W / 2, kr.y + 18);
+    }
+    // gelen ayaklar: ıstakanın hemen arkasından yükselir (üst katmanda, düğmelerin üstünde)
+    var fx = this.fxCtx;
+    if (fx) {
+      var d = this.dpr; if (this.fxTop.width !== Math.round(W * d) || this.fxTop.height !== Math.round(H * d)) { this.fxTop.width = Math.round(W * d); this.fxTop.height = Math.round(H * d); }
+      fx.setTransform(d, 0, 0, d, 0, 0); fx.clearRect(0, 0, W, H);
+      var inc = [];
+      if (mode !== 'peek' && mode !== 'var' && this.rackTop != null) {
+        var top = this.rackTop - (mode === 'knees' ? cs : 0);
+        fx.save(); fx.beginPath(); fx.rect(0, 0, W, top + 2); fx.clip();   // bilek ıstakanın arkasında kalsın
+        inc = this.uv.drawIncoming(fx, W, top, t);
+        fx.restore();
+        this.underHits = this.uv.hits.slice();
+      }
+      var key = inc.map(function (x) { return x.carrier + (x.prox > 0.5 ? '+' : '-'); }).join(',');
+      if (key !== this._incKey) { this._incKey = key; if (this.onIncoming) this.onIncoming(inc); }
+    }
+  };
+  OkeyScene.prototype.hint2 = function (ctx, txt, x, y) {
+    ctx.save(); ctx.font = '800 13px Inter, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    var w = ctx.measureText(txt).width + 24;
+    U.rr(ctx, x - w / 2, y - 14, w, 28, 12); ctx.fillStyle = 'rgba(20,10,5,.85)'; ctx.fill();
+    ctx.fillStyle = '#f6ead2'; ctx.fillText(txt, x, y + 1); ctx.restore();
+  };
+
+  // VAR'da ayak yolunu oynat
+  OkeyScene.prototype.varFoot = function (t) {
+    var vp = this.varPlay; if (!vp || !vp.flog.length) { this.uv.replay = vp ? { pid: vp.pid } : null; return; }
+    var e = Math.min(1, (t - vp.t0) / vp.dur), t0 = vp.flog[0].t, t1 = vp.flog[vp.flog.length - 1].t, at = t0 + (t1 - t0) * e;
+    var uv = this.uv, trail = [], pos = null;
+    vp.flog.forEach(function (h) { if (h.t <= at) { pos = uv.local(h.a, h.r); trail.push(pos); } });
+    uv.replay = { pid: vp.pid, pos: pos, trail: trail };
+  };
+
+  // Kenar / sis tıklamaları (fiziksel etkileşim)
+  OkeyScene.prototype.hitTest = function (x, y) {
+    var h = KH.Scene.prototype.hitTest.call(this, x, y);
+    if (h || !this.view || this.underMode) return h;
+    var E = this.tableEllipse(), yy = y + (this.camShift || 0);
+    var q = Math.pow((x - E.cx) / E.rx, 2) + Math.pow((yy - E.cy) / E.ry, 2);
+    if (this.fogHit && q < 1) return { type: 'fog' };
+    if (q > 0.8 && q < 1.18 && yy > E.cy) return { type: 'tableEdge' };
+    return null;
+  };
+
+  // VAR: oyun görünümünde tekrar (yayın çerçevesi + hileli elin/ayağın yolu)
   OkeyScene.prototype.drawOverlay = function (ctx, t) {
-    if (this.drawFogTop) { this.drawFog(ctx, t); this.drawSilhouettes(ctx, t); }
+    if (this.fxCtx) ctx = this.fxCtx;   // yayın çerçevesi arayüzün de üstünde
     var vp = this.varPlay;
-    if (!vp) return;
+    if (!vp) { if (this.uv.replay) this.uv.replay = null; return; }
     var e = (t - vp.t0) / vp.dur;
-    if (e > 1.45) { this.varPlay = null; return; }
-    var W = this.W, H = this.H, s = Math.min(W * 0.5, H * 0.5, 380);
-    var cx = W / 2, cy = H * 0.42;
+    if (e > 1.45) { this.varPlay = null; this.uv.replay = null; return; }
+    var W = this.W, H = this.H, a = Math.min(1, e * 5, (1.45 - e) * 5), cs = this.camShift || 0;
     ctx.save();
-    ctx.globalAlpha = Math.min(1, e * 4, (1.45 - e) * 4);
-    U.rr(ctx, cx - s * 0.75, cy - s * 0.62, s * 1.5, s * 1.24, 18);
-    ctx.fillStyle = 'rgba(12,16,24,.92)'; ctx.fill(); ctx.strokeStyle = '#8fd0ff'; ctx.lineWidth = 2; ctx.stroke();
-    ctx.fillStyle = '#8fd0ff'; ctx.font = '900 16px Inter, system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    ctx.fillText('📺 VAR · ' + vp.name + ' · son 5 sn', cx - s * 0.7, cy - s * 0.53);
-    // kuşbakışı masa
-    var rx = s * 0.55, rz = s * 0.36, oy = cy + s * 0.04;
-    ctx.beginPath(); ctx.ellipse(cx, oy, rx, rz, 0, 0, TAU); ctx.fillStyle = '#1f5a3f'; ctx.fill(); ctx.strokeStyle = '#8a4f24'; ctx.lineWidth = 6; ctx.stroke();
-    var n = this.seats.length, self = this, T = this.seatTable();
-    var toScr = function (a, r) { var u = a - T.me * TAU / T.n; return { x: cx + Math.cos(u) * r * rx, y: oy + Math.sin(u) * r * rz }; };
-    this.seats.forEach(function (st, i) {
-      var p = toScr(Math.PI / 2 + i * TAU / n, 1.22);
-      ctx.beginPath(); ctx.arc(p.x, p.y, 10, 0, TAU); ctx.fillStyle = st.pid === vp.pid ? '#ff6b5a' : '#d9c6a2'; ctx.fill();
-      ctx.fillStyle = '#f6ead2'; ctx.font = '700 11px Inter, system-ui, sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText(st.local ? 'Sen' : st.name.split(' ').slice(-1)[0], p.x, p.y + (p.y > oy ? 20 : -18));
-    });
-    ctx.fillStyle = '#e9dcc0'; ctx.fillRect(cx - 7, oy - 9, 14, 18);
-    // el yolu
-    var playT = vp.from + Math.min(1, e) * (vp.to - vp.from);
-    ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.strokeStyle = 'rgba(255,107,90,.9)';
-    ctx.beginPath(); var started = false, last = null;
-    vp.log.forEach(function (h) { if (h.t > playT || !h.on) return; var p = toScr(h.a, h.r); if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y); last = p; });
-    ctx.stroke();
-    if (last) { ctx.beginPath(); ctx.arc(last.x, last.y, 9, 0, TAU); ctx.fillStyle = '#ff6b5a'; ctx.fill(); }
-    ctx.strokeStyle = 'rgba(255,143,207,.9)'; ctx.setLineDash([6, 5]);
-    ctx.beginPath(); started = false;
-    vp.flog.forEach(function (h) { if (h.t > playT) return; var p = toScr(h.a, h.r * 0.8); if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y); });
-    ctx.stroke(); ctx.setLineDash([]);
-    if (!vp.log.length && !vp.flog.length) { ctx.fillStyle = '#d9c6a2'; ctx.font = '700 13px Inter, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('Kayıtta el ya da ayak hareketi yok', cx, oy - 34); }
+    ctx.globalAlpha = a;
+    // eski film tonu + tarama çizgileri
+    ctx.fillStyle = 'rgba(110,80,30,.16)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(0,0,0,.06)'; for (var y = 0; y < H; y += 3) ctx.fillRect(0, y, W, 1);
+    // sinema bantları
+    var bh = Math.min(46, H * 0.06);
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, bh); ctx.fillRect(0, H - bh, W, bh);
+    ctx.font = '900 16px Inter, system-ui, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+    ctx.fillStyle = Math.floor(t / 400) % 2 ? '#ff4a3a' : '#a02018'; ctx.beginPath(); ctx.arc(22, bh / 2, 6, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.fillText('VAR · TEKRAR · ' + vp.name, 36, bh / 2);
+    ctx.textAlign = 'right'; ctx.fillStyle = '#ccc'; ctx.font = '700 13px Inter, system-ui, sans-serif';
+    ctx.fillText('−' + Math.max(0, 6 - Math.min(1, e) * 6).toFixed(1) + ' sn', W - 18, bh / 2);
+    // zaman çubuğu
+    ctx.fillStyle = '#333'; ctx.fillRect(40, H - bh / 2 - 2, W - 80, 4);
+    ctx.fillStyle = '#ff4a3a'; ctx.fillRect(40, H - bh / 2 - 2, (W - 80) * Math.min(1, e), 4);
+    ctx.restore();
+    // elin yolu (dumansız, açıkça)
+    if (vp.log.length) {
+      var seat = this.seatByPid[vp.pid], self = this;
+      var t0 = vp.log[0].t, t1 = vp.log[vp.log.length - 1].t, at = t0 + (t1 - t0) * Math.min(1, e);
+      var pts = vp.log.filter(function (h) { return h.t <= at; }).map(function (h) { var w = self.fromCanon(h.a, h.r); var p = self.P(w.x, 0.45, w.z); return { x: p.x, y: p.y - cs, s: p.s }; });
+      if (pts.length && seat) {
+        ctx.save(); ctx.globalAlpha = a;
+        ctx.strokeStyle = 'rgba(255,90,70,.9)'; ctx.lineWidth = 3; ctx.setLineDash([7, 6]);
+        ctx.beginPath(); pts.forEach(function (p, i) { if (i) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y); }); ctx.stroke(); ctx.setLineDash([]);
+        var last = pts[pts.length - 1], sx, sy;
+        if (seat.local) { sx = W * 0.62; sy = H + 40; }
+        else if (seat.screen) { var sh = A.shoulders(seat.avatar); sx = seat.screen.x + sh.r.x * seat.screen.k; sy = seat.screen.y + sh.r.y * seat.screen.k - cs; }
+        if (sx != null) {
+          var av = A.normalize(seat.avatar), k = last.s / 60;
+          ctx.strokeStyle = '#2a1b14'; ctx.lineCap = 'round'; ctx.lineWidth = 20 * k + 4;
+          ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo((sx + last.x) / 2, Math.min(sy, last.y) - 30 * k, last.x, last.y); ctx.stroke();
+          ctx.strokeStyle = av.outfitColor || '#5a4636'; ctx.lineWidth = 20 * k; ctx.stroke();
+          ctx.beginPath(); ctx.arc(last.x, last.y, 13 * k, 0, TAU); ctx.fillStyle = av.skin; ctx.fill(); ctx.strokeStyle = '#2a1b14'; ctx.lineWidth = 2; ctx.stroke();
+          ctx.beginPath(); ctx.arc(last.x, last.y, 26 * k + 6 + Math.sin(t / 120) * 3, 0, TAU); ctx.strokeStyle = 'rgba(255,90,70,.9)'; ctx.lineWidth = 3; ctx.stroke();
+        }
+        ctx.restore();
+      }
+    } else if (!vp.foot) {
+      this.hint2(ctx, 'Kayıtta el ya da ayak hareketi yok', W / 2, H * 0.42);
+    }
     // sonuç damgası
     if (e > 1 && vp.result != null) {
-      ctx.save(); ctx.translate(cx, oy); ctx.rotate(-0.15);
-      ctx.font = '900 40px Inter, system-ui, sans-serif'; ctx.textAlign = 'center';
-      ctx.lineWidth = 6; ctx.strokeStyle = vp.result ? '#7a1010' : '#0f4a2a'; ctx.strokeText(vp.result ? 'HİLE VAR!' : 'TEMİZ', 0, 0);
+      ctx.save(); ctx.translate(W / 2, H * 0.4); ctx.rotate(-0.12);
+      var sc = 1 + Math.max(0, 1.15 - e) * 3;
+      ctx.scale(sc, sc);
+      ctx.font = '900 54px Inter, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineWidth = 8; ctx.strokeStyle = vp.result ? '#7a1010' : '#0f4a2a'; ctx.strokeText(vp.result ? 'HİLE VAR!' : 'TEMİZ', 0, 0);
       ctx.fillStyle = vp.result ? '#ff5a4a' : '#7ee0a0'; ctx.fillText(vp.result ? 'HİLE VAR!' : 'TEMİZ', 0, 0);
       ctx.restore();
     }
-    ctx.fillStyle = '#9bb'; ctx.font = '600 11px Inter, system-ui, sans-serif'; ctx.textAlign = 'right';
-    ctx.fillText('— el   - - ayak', cx + s * 0.7, cy + s * 0.55);
-    ctx.restore();
   };
 
   KH.OkeyScene = OkeyScene;

@@ -17,8 +17,9 @@
     ciftMin: 5,
     turnSeconds: 45,
     cheatWindow: 5000,   // suçlama için hile sonrası süre (ms)
-    smokeMs: 4500,       // nargile dumanı süresi
-    smokeCooldown: 15000,
+    smokeMs: 8000,       // nargile dumanı süresi
+    smokeCooldown: 24000,
+    downWindow: 20000,   // ters konan okeye itiraz süresi
     guardMs: 2500, guardCooldown: 9000,
     fanCooldown: 10000, fanMs: 1300,
     peekMs: 5000, peekCooldown: 12000,
@@ -43,7 +44,10 @@
   }
 
   function okeyOf(ind) { return { c: ind.c, n: ind.n === 13 ? 1 : ind.n + 1 }; }
-  function isJoker(st, t) { return !!t && !t.fake && t.c === st.okey.c && t.n === st.okey.n; }
+  // ters konmuş (okey diye masaya kapalı inmiş) taş da okey sayılır — gerçekten okey mi, itirazla anlaşılır
+  function isJoker(st, t) { return !!t && (t.down === true || realJoker(st, t)); }
+  function realJoker(st, t) { return !!t && !t.fake && t.c === st.okey.c && t.n === st.okey.n; }
+  function clearDown(t) { if (!t) return t; delete t.down; delete t.downAt; delete t.downBy; delete t.fakeDown; delete t.checked; return t; }
   function valueOf(st, t) { return t.fake ? { c: st.okey.c, n: st.okey.n } : { c: t.c, n: t.n }; }
 
   // Bir taş grubunu çözümler: per (aynı sayı farklı renk), seri (aynı renk ardışık), çift.
@@ -238,7 +242,40 @@
     });
   }
 
-  function publicMeld(m) { return { id: m.id, owner: m.owner, tiles: m.tiles.slice(), type: m.type }; }
+  // Kapalı (ters) taşlar sahibi dışında herkese maskelenir; dl = itiraz için kalan süre
+  function publicMeld(m, viewer, now, R) {
+    return { id: m.id, owner: m.owner, type: m.type, tiles: m.tiles.map(function (t) {
+      if (!t.down) return t;
+      var dl = !t.checked && R && now ? Math.max(0, t.downAt + R.downWindow - now) : 0;
+      if (viewer === m.owner) return { id: t.id, c: t.c, n: t.n, fake: t.fake, down: true, mine: true, fakeDown: !!t.fakeDown, dl: dl };
+      return { id: t.id, down: true, dl: dl };
+    }) };
+  }
+  function pubMelds(ms, now, R) { return ms.map(function (m) { return publicMeld(m, -1, now, R); }); }
+  // Hamledeki "ters koy" taşlarını işaretle (hata olursa geri al)
+  function markDown(st, p, action, tilesInAction) {
+    var ids = action.down || [];
+    if (!ids.length) return { ok: true, list: [] };
+    if (!st.rules.hile) return { error: 'Hile kuralları kapalı.' };
+    var list = [];
+    for (var i = 0; i < ids.length; i++) {
+      if (tilesInAction.indexOf(ids[i]) < 0) return { error: 'Ters koyacağın taş hamlede yok.' };
+      var t = null; p.hand.forEach(function (x) { if (x.id === ids[i]) t = x; });
+      if (!t) return { error: 'Taş ıstakanda değil.' };
+      t.down = true; if (!realJoker(st, t)) t.fakeDown = true;
+      list.push(t);
+    }
+    return { ok: true, list: list };
+  }
+  function unmark(list) { list.forEach(clearDown); }
+  // Masaya inen tüm okeyler (gerçek ya da iddia) kapalı durur
+  function settleDown(st, pidx, tiles, now) {
+    var fakes = 0;
+    tiles.forEach(function (t) {
+      if (realJoker(st, t) || t.down) { t.down = true; t.downAt = now; t.downBy = pidx; t.checked = false; if (t.fakeDown) fakes++; }
+    });
+    return fakes;
+  }
 
   function apply(st, action) {
     var events = [];
@@ -276,25 +313,31 @@
         if (!myTurn || st.phase !== 'play') { err = 'Sıra sende değil.'; break; }
         if (p.opened) { err = 'Zaten açtın.'; break; }
         if (lockedHit(st, pidx, flat(action.groups))) { err = 'Masanın altındaki taşı kullanamazsın.'; break; }
+        var mk = markDown(st, p, action, flat(action.groups));
+        if (mk.error) { err = mk.error; break; }
         var c = checkGroups(st, pidx, action.groups, true);
-        if (c.error) { err = c.error; break; }
+        if (c.error) { unmark(mk.list); err = c.error; break; }
         removeTiles(p, c.all);
         var ms = placeMelds(st, pidx, c.parsed);
+        if (settleDown(st, pidx, c.all, now)) { sus(p, 15); }
         p.opened = true; p.openType = c.kind; p.openValue = c.sum;
         st.tookDiscard = null;
         if (c.kind === 'cift' && R.katlamali) st.mult *= 2;
-        events.push({ t: 'open', pid: p.id, melds: ms.map(publicMeld), sum: c.sum, kind: c.kind, mult: st.mult });
+        events.push({ t: 'open', pid: p.id, melds: pubMelds(ms, now, R), sum: c.sum, kind: c.kind, mult: st.mult });
         if (!p.hand.length) endRound(st, pidx, { elden: !st.openedAtTurnStart }, events);
         break;
       }
       case 'meld': {
         if (!myTurn || st.phase !== 'play') { err = 'Sıra sende değil.'; break; }
         if (lockedHit(st, pidx, flat(action.groups))) { err = 'Masanın altındaki taşı kullanamazsın.'; break; }
+        var mk2 = markDown(st, p, action, flat(action.groups));
+        if (mk2.error) { err = mk2.error; break; }
         var c2 = checkGroups(st, pidx, action.groups, false);
-        if (c2.error) { err = c2.error; break; }
+        if (c2.error) { unmark(mk2.list); err = c2.error; break; }
         removeTiles(p, c2.all);
         var ms2 = placeMelds(st, pidx, c2.parsed);
-        events.push({ t: 'meld', pid: p.id, melds: ms2.map(publicMeld) });
+        if (settleDown(st, pidx, c2.all, now)) sus(p, 15);
+        events.push({ t: 'meld', pid: p.id, melds: pubMelds(ms2, now, R) });
         if (!p.hand.length) endRound(st, pidx, {}, events);
         break;
       }
@@ -307,17 +350,31 @@
         if (lockedHit(st, pidx, action.tiles || [])) { err = 'Masanın altındaki taşı kullanamazsın.'; break; }
         var tl = takeTiles(p, action.tiles || []);
         if (!tl || !tl.length) { err = 'Taş seç.'; break; }
+        var mk3 = markDown(st, p, action, action.tiles || []);
+        if (mk3.error) { err = mk3.error; break; }
         var g = analyzeGroup(st, m.tiles.concat(tl), m.type);
         var swapped = null;
-        if (!g && tl.length === 1) {
+        if (!g && tl.length === 1 && !tl[0].down) {
           var sw = jokerSwap(st, m, tl[0]);
           if (sw) { swapped = m.tiles[sw.jokerIdx]; g = sw.group; }
         }
-        if (!g) { err = 'Bu taş o pere uymuyor.'; break; }
+        if (!g) { unmark(mk3.list); err = 'Bu taş o pere uymuyor.'; break; }
         removeTiles(p, tl);
-        if (swapped) p.hand.push(swapped);
+        if (settleDown(st, pidx, tl, now)) sus(p, 15);
+        var exposed = null;
+        if (swapped) {
+          // okey sanılıp alınan taş sahte çıktıysa: kapalı koyan yakalandı
+          if (swapped.fakeDown) exposed = { owner: swapped.downBy, tile: { id: swapped.id, c: swapped.c, n: swapped.n, fake: swapped.fake } };
+          p.hand.push(clearDown(swapped));
+        }
         m.tiles = g.order.slice();
-        events.push({ t: 'add', pid: p.id, meld: publicMeld(m), tiles: tl, swapped: swapped });
+        events.push({ t: 'add', pid: p.id, meld: publicMeld(m, -1, now, R), tiles: tl.map(function (t) { return t.down ? { id: t.id, down: true } : t; }), swapped: swapped });
+        if (exposed && exposed.owner != null && exposed.owner !== pidx) {
+          var op = st.players[exposed.owner], amtE = R.penalty * (op.suspicion >= R.suspicionHigh ? 2 : 1);
+          penalize(st, exposed.owner, amtE, 'Ters koyduğu okey sahte çıktı', events);
+          op.suspicion = 0;
+          events.push({ t: 'flip', pid: p.id, owner: op.id, meld: m.id, tile: exposed.tile, caught: true, swap: true });
+        }
         if (!p.hand.length) endRound(st, pidx, {}, events);
         break;
       }
@@ -355,6 +412,35 @@
         p.shown = true;
         p.roundPen -= R.penalty;
         events.push({ t: 'show', pid: p.id, tile: has, bonus: R.penalty });
+        break;
+      }
+      case 'flip': {
+        if (!R.hile) { err = 'Hile kuralları kapalı.'; break; }
+        var fm = st.melds.filter(function (x) { return x.id === action.meld; })[0];
+        if (!fm) { err = 'Per bulunamadı.'; break; }
+        var ft = fm.tiles.filter(function (x) { return x.id === action.tile; })[0];
+        if (!ft || !ft.down) { err = 'Orada kapalı taş yok.'; break; }
+        if (fm.owner === pidx) { err = 'Kendi taşına itiraz edemezsin.'; break; }
+        if (ft.checked || now - ft.downAt > R.downWindow) { err = 'İtiraz süresi geçti.'; break; }
+        ft.checked = true;
+        var owner = st.players[fm.owner], shown = { id: ft.id, c: ft.c, n: ft.n, fake: ft.fake };
+        if (ft.fakeDown) {
+          var amtF = R.penalty * (owner.suspicion >= R.suspicionHigh ? 2 : 1);
+          penalize(st, fm.owner, amtF, 'Sahte okey ters koydu', events);
+          owner.suspicion = 0;
+          var bon = Math.round(R.penalty / 2); p.roundPen -= bon;
+          fm.tiles = fm.tiles.filter(function (x) { return x !== ft; });
+          owner.hand.push(clearDown(ft));
+          var gone = fm.tiles.length < (fm.type === 'pair' ? 2 : 3) || !analyzeGroup(st, fm.tiles, fm.type);
+          if (gone) {
+            fm.tiles.forEach(function (x) { owner.hand.push(clearDown(x)); });
+            st.melds = st.melds.filter(function (x) { return x !== fm; });
+          }
+          events.push({ t: 'flip', pid: p.id, owner: owner.id, meld: fm.id, tile: shown, caught: true, bonus: bon, meldGone: gone, newMeld: gone ? null : publicMeld(fm, -1, now, R) });
+        } else {
+          penalize(st, pidx, R.penalty, 'Boşuna itiraz etti (gerçek okey)', events);
+          events.push({ t: 'flip', pid: p.id, owner: owner.id, meld: fm.id, tile: shown, caught: false });
+        }
         break;
       }
       // ---------- hileler & ortam ----------
@@ -610,7 +696,7 @@
       }),
       hand: me ? me.hand.slice() : [],
       indicator: st.indicator, okey: st.okey,
-      melds: st.melds.map(publicMeld),
+      melds: st.melds.map(function (m) { return publicMeld(m, pidx, now, st.rules); }),
       discards: st.discards.map(function (d) { return { top: d.slice(-3), count: d.length }; }),
       drawCount: st.draw.length,
       turn: st.turn, dir: st.dir, phase: st.phase, mult: st.mult,
@@ -638,7 +724,7 @@
   var Okey = {
     COLORS: COLORS, COLOR_INFO: COLOR_INFO, DEFAULT_RULES: DEFAULT_RULES,
     createGame: createGame, partnerOf: partnerIdx, apply: apply, viewFor: viewFor, eventsFor: eventsFor, analyzeGroup: analyzeGroup, addTarget: addTarget,
-    isJoker: isJoker, valueOf: valueOf, idxOf: idxOf, nextIdx: nextIdx, prevIdx: prevIdx, partnerIdx: partnerIdx, tileScore: tileScore,
+    isJoker: isJoker, realJoker: realJoker, valueOf: valueOf, idxOf: idxOf, nextIdx: nextIdx, prevIdx: prevIdx, partnerIdx: partnerIdx, tileScore: tileScore,
     okeyOf: okeyOf, buildTiles: buildTiles, checkGroups: checkGroups, handValue: handValue
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Okey;

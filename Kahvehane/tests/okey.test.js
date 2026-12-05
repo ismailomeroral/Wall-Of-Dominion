@@ -136,6 +136,64 @@ const ap0 = s.players[0].roundPen;
 r = O.apply(s, { type: 'accuse', pid: 'a', target: 'a', yanci: 'Cevdet', now: now + 51000 });
 assert.ok(r.ok && r.events.find(e => e.t === 'accuse').caught); assert.ok(s.players[0].roundPen > ap0);
 console.log('hile testleri tamam');
+// ---- ters okey (sahte okey) ve itiraz ----
+{
+  const mk = () => {
+    const s = O.createGame({ players: [0, 1, 2, 3].map(i => ({ id: 'p' + i, name: 'P' + i })), rules: { esli: true }, rng: seeded(77) });
+    s.indicator = { id: 999, c: 'r', n: 5 }; s.okey = { c: 'r', n: 6 };
+    s.turn = 0; s.phase = 'play';
+    // p0: 3 seri (101+) + bir çöp taş ters konacak
+    let id = 5000;
+    const tt = (c, n) => ({ id: id++, c, n });
+    s.players[0].hand = [tt('b', 11), tt('b', 12), tt('b', 13), tt('y', 11), tt('y', 12), tt('y', 13), tt('k', 10), tt('k', 11), tt('k', 13), tt('y', 2), tt('r', 6)];
+    return s;
+  };
+  // sahte: siyah 12 yerine sarı 2 ters konur
+  let s = mk(); const now = 1e6;
+  const h = s.players[0].hand, ids = h.map(t => t.id);
+  const g1 = ids.slice(0, 3), g2 = ids.slice(3, 6), g3 = [ids[6], ids[7], ids[9], ids[8]];
+  let r = O.apply(s, { type: 'open', pid: 'p0', groups: [g1, g2, g3], down: [ids[9]], now });
+  assert.ok(r.ok, r.error);
+  const ev = r.events.find(e => e.t === 'open');
+  const dt = ev.melds[2].tiles.find(t => t.down);
+  assert.ok(dt && dt.c === undefined, 'kapalı taş başkalarına maskeli');
+  const v0 = O.viewFor(s, 0, now), v1 = O.viewFor(s, 1, now);
+  assert.ok(v0.melds[2].tiles.some(t => t.down && t.mine && t.fakeDown), 'sahibi görür');
+  assert.ok(v1.melds[2].tiles.some(t => t.down && t.c === undefined && t.dl > 19000), 'rakip maskeli + süre');
+  r = O.apply(s, { type: 'flip', pid: 'p0', meld: ev.melds[2].id, tile: dt.id, now: now + 1000 });
+  assert.ok(!r.ok, 'kendine itiraz yok');
+  r = O.apply(s, { type: 'flip', pid: 'p1', meld: ev.melds[2].id, tile: dt.id, now: now + 3000 });
+  assert.ok(r.ok, r.error);
+  const fe = r.events.find(e => e.t === 'flip');
+  assert.ok(fe.caught && fe.tile.c === 'y' && fe.tile.n === 2);
+  assert.strictEqual(s.players[0].roundPen, 101); assert.strictEqual(s.players[1].roundPen, -51);
+  assert.ok(fe.meldGone, 'seri bozuldu, eline döndü');
+  assert.ok(s.players[0].hand.every(t => !t.down), 'elde kapalı işaret kalmaz');
+  // gerçek okey: itiraz eden yanar; 20 sn sonra itiraz yok
+  s = mk(); const h2 = s.players[0].hand.map(t => t.id);
+  r = O.apply(s, { type: 'open', pid: 'p0', groups: [h2.slice(0, 3), h2.slice(3, 6), [h2[6], h2[7], h2[10], h2[8]]], now });
+  assert.ok(r.ok, r.error);
+  const m3 = r.events.find(e => e.t === 'open').melds[2], jt = m3.tiles.find(t => t.down);
+  assert.ok(jt, 'gerçek okey de ters iner');
+  r = O.apply(s, { type: 'flip', pid: 'p1', meld: m3.id, tile: jt.id, now: now + 2000 });
+  assert.ok(r.ok && !r.events.find(e => e.t === 'flip').caught);
+  assert.strictEqual(s.players[1].roundPen, 101);
+  r = O.apply(s, { type: 'flip', pid: 'p2', meld: m3.id, tile: jt.id, now: now + 3000 });
+  assert.ok(!r.ok, 'ikinci itiraz yok');
+  // süre dolunca
+  s = mk(); const h3 = s.players[0].hand.map(t => t.id);
+  r = O.apply(s, { type: 'open', pid: 'p0', groups: [h3.slice(0, 3), h3.slice(3, 6), [h3[6], h3[7], h3[9], h3[8]]], down: [h3[9]], now });
+  const m4 = r.events.find(e => e.t === 'open').melds[2];
+  r = O.apply(s, { type: 'flip', pid: 'p1', meld: m4.id, tile: h3[9], now: now + 21000 });
+  assert.ok(!r.ok, 'süre geçti');
+  // ters koymadan geçersiz grup hâlâ reddedilir; hatada işaret geri alınır
+  s = mk(); const h4 = s.players[0].hand.map(t => t.id);
+  r = O.apply(s, { type: 'open', pid: 'p0', groups: [h4.slice(0, 3), [h4[6], h4[7], h4[9], h4[8]]], down: [h4[9]], now });
+  assert.ok(!r.ok);
+  assert.ok(s.players[0].hand.every(t => !t.down && !t.fakeDown), 'hata sonrası işaret yok');
+  console.log('ters okey testleri tamam');
+}
+
 
 // ---- host ile asenkron oyun (hızlı) ----
 let done = 0;

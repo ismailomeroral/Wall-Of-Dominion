@@ -1,180 +1,244 @@
-/* Kahvehane — masa altı görünümü (ayak altı mini oyunu) */
+/* Kahvehane — masa altı (ayak altı) görünümleri. Ayrı pencere yok: ana sahnenin içine çizilir.
+   - peek  : eğilince masa yukarı kayar, altta herkesin çıplak ayakları görünür; fareyle ayağını yürütürsün
+   - knees : taşı ayak parmaklarına kıstırınca sadece kendi dizlerini görürsün; eşine körlemesine uzanırsın
+   - incoming : biri sana (ya da yanlışlıkla sana) ayak uzatınca ayak ıstakanın ardından görüşüne girer
+   Koordinatlar: kanonik kutupsal (a, r) -> yerel (x, z); ben z = +1'deyim. */
 (function (root) {
   'use strict';
   var KH = root.KH, A = KH.Avatar, T = KH.Tiles;
   var TAU = Math.PI * 2;
 
-  function UnderTable(canvas, opts) {
-    this.cv = canvas; this.ctx = canvas.getContext('2d');
-    this.opts = opts;               // { me, players:[{id,name,avatar}], onMove(a,r), onRet(tileId) }
-    this.state = null;              // son 'under' mesajı
-    this.open = false;
-    this.myFoot = null; this.target = null;
-    this.lastSend = 0;
-    var self = this;
-    this.cv.addEventListener('pointermove', function (e) { self.pointer(e); });
-    this.cv.addEventListener('pointerdown', function (e) { self.pointer(e); self.click(e); });
-    this._loop = function (t) { if (!self.open) return; self.frame(t); requestAnimationFrame(self._loop); };
+  function UnderView(opts) {
+    this.opts = opts || {};
+    this.state = null; this.players = []; this.meIdx = 0; this.n = 4;
+    this.myFoot = null; this.target = null; this.lastSend = 0; this.lastT = 0;
+    this.hits = []; this.replay = null; this.bumpT = 0;
   }
 
-  UnderTable.prototype.setPlayers = function (players, meIdx) { this.players = players; this.meIdx = meIdx; this.n = players.length; };
-
-  UnderTable.prototype.show = function (role, info) {
-    this.role = role; this.info = info || {};
-    this.until = performance.now() + (info && info.ms ? info.ms : 9000);
-    this.retTile = null;
-    if (!this.open) {
-      this.open = true;
-      var r = this.cv.getBoundingClientRect(), d = Math.min(2, root.devicePixelRatio || 1);
-      this.cv.width = Math.round(r.width * d); this.cv.height = Math.round(r.height * d); this.d = d;
-      this.W = r.width; this.H = r.height;
-      var me = this.footOf(this.opts.me);
-      this.myFoot = me ? { x: me.x, z: me.z } : { x: 0, z: 1 };
-      this.target = { x: this.myFoot.x, z: this.myFoot.z };
-      requestAnimationFrame(this._loop);
-    }
-  };
-  UnderTable.prototype.hide = function () { this.open = false; };
-
-  UnderTable.prototype.update = function (msg) { this.state = msg; };
-
-  // kanonik kutupsal -> yerel zemin (ben önde)
-  UnderTable.prototype.local = function (a, r) {
-    var u = a - this.meIdx * TAU / this.n;
-    return { x: Math.cos(u) * r, z: Math.sin(u) * r };
-  };
-  UnderTable.prototype.canon = function (x, z) {
-    var u = Math.atan2(z, x), r = Math.sqrt(x * x + z * z);
-    return { a: u + this.meIdx * TAU / this.n, r: r };
-  };
-  UnderTable.prototype.footOf = function (pid) {
+  UnderView.prototype.setPlayers = function (players, meIdx) { this.players = players; this.meIdx = meIdx; this.n = players.length; };
+  UnderView.prototype.update = function (msg) { this.state = msg; this.stateAt = Date.now(); };
+  UnderView.prototype.local = function (a, r) { var u = a - this.meIdx * TAU / this.n; return { x: Math.cos(u) * r, z: Math.sin(u) * r }; };
+  UnderView.prototype.canon = function (x, z) { var u = Math.atan2(z, x); return { a: u + this.meIdx * TAU / this.n, r: Math.sqrt(x * x + z * z) }; };
+  UnderView.prototype.homeOf = function (pi) { return this.local(Math.PI / 2 + pi * TAU / this.n, 1.0); };
+  UnderView.prototype.footOf = function (pid) {
     if (!this.state) return null;
     var f = this.state.feet.filter(function (x) { return x.pid === pid; })[0];
     return f ? this.local(f.a, f.r) : null;
   };
+  UnderView.prototype.pidx = function (pid) { for (var i = 0; i < this.players.length; i++) if (this.players[i].id === pid) return i; return -1; };
 
-  // perspektif: kamera önde, alçakta
-  // alçak kamera: uzaktaki ayaklar ortada, benimki ekranın altında; bacaklar masanın altından iner
-  var CAMZ = 2.2, CAMY = 0.55, HOR = 0.4;
-  UnderTable.prototype.fl = function () { return Math.min(this.W * 0.5, this.H * 0.9); };
-  UnderTable.prototype.proj = function (x, z, y) {
-    var f = this.fl(), d = Math.max(0.25, CAMZ - z), hy = CAMY - (y || 0);
-    return { x: this.W / 2 + x * f / d, y: this.H * HOR + hy * f / d, s: f / d * 0.45 };
-  };
-  UnderTable.prototype.unproj = function (sx, sy) {
-    var f = this.fl();
-    var d = CAMY * f / Math.max(8, sy - this.H * HOR);
-    var z = CAMZ - d, x = (sx - this.W / 2) * d / f;
-    var r = Math.sqrt(x * x + z * z); if (r > 1.2) { x *= 1.2 / r; z *= 1.2 / r; }
-    return { x: x, z: z };
+  // mod başlarken ayağımın yerini al
+  UnderView.prototype.begin = function () {
+    var me = this.footOf(this.opts.me) || { x: 0, z: 1 };
+    this.myFoot = { x: me.x, z: me.z };
+    this.target = { x: me.x, z: me.z };
   };
 
-  UnderTable.prototype.pointer = function (e) {
-    if (!this.open || this.role === 'watch') return;
-    var r = this.cv.getBoundingClientRect();
-    this.target = this.unproj(e.clientX - r.left, e.clientY - r.top);
-  };
-  UnderTable.prototype.click = function (e) {
-    if (!this.open || !this.rackBoxes) return;
-    var r = this.cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-    var self = this;
-    this.rackBoxes.forEach(function (b) { if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) { self.retTile = b.id; self.opts.onRet(b.id); } });
-  };
-
-  UnderTable.prototype.frame = function (t) {
-    var ctx = this.ctx, W = this.W, H = this.H, self = this;
-    ctx.setTransform(this.d, 0, 0, this.d, 0, 0);
-    // kendi ayağımı hedefe doğru yürüt (ışınlanma yok: beceri gerekir)
-    if (this.myFoot && this.target && this.role !== 'watch') {
-      var dt = Math.min(0.05, (t - (this.lastT || t)) / 1000);
-      var dx = this.target.x - this.myFoot.x, dz = this.target.z - this.myFoot.z, L = Math.sqrt(dx * dx + dz * dz);
-      var mv = Math.min(L, 1.5 * dt);
-      if (L > 1e-4) { this.myFoot.x += dx / L * mv; this.myFoot.z += dz / L * mv; }
-      if (t - this.lastSend > 66) { this.lastSend = t; var c = this.canon(this.myFoot.x, this.myFoot.z); this.opts.onMove(c.a, c.r); }
+  // fare -> hedef. knees: tüm ekran yön/derinlik; peek: zemin izdüşümü
+  UnderView.prototype.pointer = function (mode, sx, sy, W, H, rect) {
+    if (mode === 'knees') {
+      var x = (sx - W / 2) / (W / 2) * 1.15, z = 1.0 - (1 - sy / H) * 2.2;
+      this.target = clampR(x, z);
+    } else if (mode === 'peek' && rect) {
+      this.target = this.unproj(rect, sx, sy);
     }
-    this.lastT = t;
-    // arka plan
-    var g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#0c0705'); g.addColorStop(0.35, '#1d120b'); g.addColorStop(1, '#2c1c12');
-    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  };
+  function clampR(x, z) { var r = Math.sqrt(x * x + z * z); if (r > 1.2) { x *= 1.2 / r; z *= 1.2 / r; } return { x: x, z: z }; }
+
+  UnderView.prototype.step = function (t, active) {
+    var dt = Math.min(0.05, (t - (this.lastT || t)) / 1000); this.lastT = t;
+    if (!active || !this.myFoot || !this.target) return;
+    var dx = this.target.x - this.myFoot.x, dz = this.target.z - this.myFoot.z, L = Math.sqrt(dx * dx + dz * dz);
+    var mv = Math.min(L, 1.3 * dt);
+    if (L > 1e-4) { this.myFoot.x += dx / L * mv; this.myFoot.z += dz / L * mv; this.moving = mv > 0.004; } else this.moving = false;
+    if (t - this.lastSend > 66 && this.opts.onMove) { this.lastSend = t; var c = this.canon(this.myFoot.x, this.myFoot.z); this.opts.onMove(c.a, c.r); }
+    // başka bir ayağa değdin mi? (sadece his: dizler sarsılır)
+    var self = this, touch = false;
+    if (this.state) this.state.feet.forEach(function (f) { if (f.pid === self.opts.me) return; var l = self.local(f.a, f.r); if (Math.hypot(l.x - self.myFoot.x, l.z - self.myFoot.z) < 0.2) touch = true; });
+    if (touch && !this.touching && this.opts.onBump) this.opts.onBump();
+    if (touch && !this.touching) this.bumpT = t;
+    this.touching = touch;
+  };
+
+  // ---------- masa altı izdüşümü (rect içinde) ----------
+  var CAMZ = 2.25, CAMY = 0.62, HOR = 0.2, VY = 0.9;
+  UnderView.prototype.fl = function (r) { return Math.min(r.w * 0.5, r.h * 1.5); };
+  UnderView.prototype.proj = function (r, x, z, y) {
+    var f = this.fl(r), d = Math.max(0.25, CAMZ - z), hy = CAMY - (y || 0);
+    return { x: r.x + r.w / 2 + x * f / d, y: r.y + r.h * HOR + hy * f / d * VY, s: f / d * 0.42 };
+  };
+  UnderView.prototype.unproj = function (r, sx, sy) {
+    var f = this.fl(r);
+    var d = CAMY * f * VY / Math.max(6, sy - (r.y + r.h * HOR));
+    var z = CAMZ - d, x = (sx - r.x - r.w / 2) * d / f;
+    return clampR(x, z);
+  };
+
+  // Eğilince: masanın altı
+  UnderView.prototype.drawPeek = function (ctx, r, t, opts) {
+    opts = opts || {};
+    var self = this;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
+    var g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h); g.addColorStop(0, '#080403'); g.addColorStop(0.3, '#1a0f09'); g.addColorStop(1, '#2e1d12');
+    ctx.fillStyle = g; ctx.fillRect(r.x, r.y, r.w, r.h);
     // zemin karoları
-    ctx.strokeStyle = 'rgba(217,176,122,.09)'; ctx.lineWidth = 1;
-    for (var i = -8; i <= 8; i++) { var a1 = this.proj(i * 0.4, -1.6), b1 = this.proj(i * 0.4, 1.7); ctx.beginPath(); ctx.moveTo(a1.x, a1.y); ctx.lineTo(b1.x, b1.y); ctx.stroke(); }
-    for (var j = -4; j <= 4; j++) { var a2 = this.proj(-4, j * 0.4), b2 = this.proj(4, j * 0.4); ctx.beginPath(); ctx.moveTo(a2.x, a2.y); ctx.lineTo(b2.x, b2.y); ctx.stroke(); }
-    // masanın alt yüzü ve ayağı
-    ctx.fillStyle = '#120a06'; ctx.beginPath(); ctx.ellipse(W / 2, -H * 0.1, W * 0.75, H * 0.28, 0, 0, TAU); ctx.fill();
-    var lg = this.proj(0, 0), lt = this.proj(0, 0, 1.25);
-    ctx.fillStyle = '#2a170c'; ctx.fillRect(lg.x - 14 * lg.s / 300, lt.y, 28 * lg.s / 300, lg.y - lt.y);
-    ctx.beginPath(); ctx.ellipse(lg.x, lg.y, 60 * lg.s / 300, 14 * lg.s / 300, 0, 0, TAU); ctx.fill();
-    // ışık hüzmesi
-    var rg = ctx.createRadialGradient(W / 2, H * 0.75, 20, W / 2, H * 0.75, W * 0.6);
-    rg.addColorStop(0, 'rgba(255,200,120,.08)'); rg.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
-    if (!this.state || !this.players) { this.text('Masanın altı…', W / 2, H / 2); return; }
-    var st = this.state, me = this.opts.me;
-    var carriers = {}, partners = {};
-    st.games.forEach(function (gm) { carriers[gm.pid] = gm; partners[gm.partner] = gm; });
-    var peek = {}; (st.peek || []).forEach(function (p) { peek[p] = 1; });
-    // kedi
-    var cpos = this.local(st.cat.a, st.cat.r), cp = this.proj(cpos.x, cpos.z);
-    this.drawCat(ctx, cp, t);
-    // ayaklar: uzaktan yakına
-    var feet = st.feet.map(function (f, i) {
-      var l = f.pid === me && self.myFoot ? self.myFoot : self.local(f.a, f.r);
-      var pi = self.players.findIndex(function (p) { return p.id === f.pid; });
-      var home = self.local(Math.PI / 2 + pi * TAU / self.n, 1.05);
-      return { pid: f.pid, x: l.x, z: l.z, home: home, pi: pi };
-    }).sort(function (a, b) { return a.z - b.z; });
-    feet.forEach(function (f) {
-      var p = self.players[f.pi]; if (!p) return;
-      var av = A.normalize(p.avatar);
-      var sock = av.outfitColor, shoe = av.body === 'iri' ? '#2a2a30' : av.outfit === 'esofman' || av.outfit === 'tisort' ? '#e8e4dc' : '#3a2416';
-      var hp = self.proj(f.home.x, f.home.z, 1.25), hk = hp.s / 300;
-      // sabit ayak
-      var still = self.proj(f.home.x * 0.95 - 0.16, f.home.z * 0.95);
-      if (f.pid === me) { ctx.save(); ctx.globalAlpha = 0.55; }
-      self.leg(ctx, hp.x - 34 * hk, hp.y, still, sock, shoe, false, hk);
-      var fp = self.proj(f.x, f.z);
-      var active = carriers[f.pid] || partners[f.pid] || peek[f.pid] || f.pid === me;
-      self.leg(ctx, hp.x + 34 * hk, hp.y, fp, sock, shoe, active, hk);
-      if (f.pid === me) ctx.restore();
-      if (carriers[f.pid]) { var tk = fp.s / 300; ctx.save(); ctx.translate(fp.x + 22 * tk, fp.y - 14 * tk); ctx.rotate(-0.3); ctx.drawImage(T.get(null), -10 * tk, -14 * tk, 20 * tk, 28 * tk); ctx.restore(); }
-      // etiket
-      var lbl = (f.pid === me ? 'Sen' : p.name.split(' ').slice(-1)[0]) + (carriers[f.pid] ? ' · taş' : '') + (partners[f.pid] ? ' · eş' : '') + (peek[f.pid] ? ' 👀' : '');
-      self.tag(ctx, lbl, fp.x, fp.y + 26 * fp.s / 300, f.pid === me ? '#ffd98a' : carriers[f.pid] || partners[f.pid] ? '#ff8fcf' : '#d9c6a2');
-      if (f.pid === me) { ctx.save(); ctx.strokeStyle = 'rgba(255,214,120,.8)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(fp.x, fp.y + 6, 46 * fp.s / 300, 14 * fp.s / 300, 0, 0, TAU); ctx.stroke(); ctx.restore(); }
-    });
-    // başlık / talimat
-    var left = Math.max(0, this.until - performance.now()) / 1000;
-    var msg = this.role === 'carrier' ? 'Taş ayak parmaklarının arasında! Eşinin ayağına değ ve bekle.' :
-      this.role === 'partner' ? 'Eşin taş uzatıyor! Ayağınla karşıla. Aşağıdan vereceğin taşı seçebilirsin.' :
-      this.role === 'peek' ? 'Masanın altındasın: taşı taşıyan ayağa çarp, düşür!' : 'Masanın altı';
-    U.rrFill(ctx, W / 2 - Math.min(W * 0.45, 330), 14, Math.min(W * 0.9, 660), 56, 'rgba(20,10,5,.85)');
-    this.text(msg, W / 2, 34, '#f6ead2', 15);
-    this.text('Fareyi oynat → ayağın yürür · ' + left.toFixed(1) + ' sn', W / 2, 56, '#d9c6a2', 12);
-    // eşin vereceği taş seçimi
-    this.rackBoxes = null;
-    if (this.role === 'partner' && this.opts.myHand) {
-      var hand = this.opts.myHand(), tw = Math.min(30, (W - 40) / Math.max(1, hand.length)), th = tw * 1.4, x0 = W / 2 - hand.length * tw / 2, y0 = H - th - 14;
-      this.rackBoxes = [];
-      U.rrFill(ctx, x0 - 10, y0 - 26, hand.length * tw + 20, th + 36, 'rgba(20,10,5,.8)');
-      this.text('Karşılığında vereceğin taş (seçmezsen en kötüsü gider):', W / 2, y0 - 13, '#ffd98a', 11);
-      hand.forEach(function (tl, i) {
-        var x = x0 + i * tw;
-        ctx.drawImage(T.get(tl), x + 1, y0, tw - 2, th);
-        if (self.retTile === tl.id) { ctx.strokeStyle = '#ffd678'; ctx.lineWidth = 3; ctx.strokeRect(x + 1, y0, tw - 2, th); }
-        self.rackBoxes.push({ id: tl.id, x0: x, x1: x + tw, y0: y0, y1: y0 + th });
+    ctx.strokeStyle = 'rgba(217,176,122,.08)'; ctx.lineWidth = 1;
+    for (var i = -8; i <= 8; i++) { var a1 = this.proj(r, i * 0.4, -1.6), b1 = this.proj(r, i * 0.4, 1.6); ctx.beginPath(); ctx.moveTo(a1.x, a1.y); ctx.lineTo(b1.x, b1.y); ctx.stroke(); }
+    for (var j = -4; j <= 4; j++) { var a2 = this.proj(r, -4, j * 0.4), b2 = this.proj(r, 4, j * 0.4); ctx.beginPath(); ctx.moveTo(a2.x, a2.y); ctx.lineTo(b2.x, b2.y); ctx.stroke(); }
+    // masanın orta ayağı
+    var lg = this.proj(r, 0, 0), lt = this.proj(r, 0, 0, 1.3), lk = lg.s / 300;
+    ctx.fillStyle = '#24140a'; ctx.fillRect(lg.x - 16 * lk, r.y, 32 * lk, lg.y - r.y);
+    ctx.beginPath(); ctx.ellipse(lg.x, lg.y, 70 * lk, 16 * lk, 0, 0, TAU); ctx.fill();
+    // ışık
+    var rg = ctx.createRadialGradient(r.x + r.w / 2, r.y + r.h * 0.8, 10, r.x + r.w / 2, r.y + r.h * 0.8, r.w * 0.55);
+    rg.addColorStop(0, 'rgba(255,200,120,.10)'); rg.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = rg; ctx.fillRect(r.x, r.y, r.w, r.h);
+    var st = this.state;
+    if (st && this.players.length) {
+      var me = this.opts.me, carriers = {}, partners = {}, peek = {};
+      (st.games || []).forEach(function (gm) { carriers[gm.pid] = gm; partners[gm.partner] = gm; });
+      (st.peek || []).forEach(function (p) { peek[p] = 1; });
+      var cp = this.local(st.cat.a, st.cat.r);
+      this.drawCat(ctx, this.proj(r, cp.x, cp.z), t);
+      var feet = st.feet.map(function (f) {
+        var l = f.pid === me && self.myFoot && opts.live ? self.myFoot : self.local(f.a, f.r);
+        if (self.replay && self.replay.pid === f.pid && self.replay.pos) l = self.replay.pos;
+        var pi = self.pidx(f.pid);
+        return { pid: f.pid, x: l.x, z: l.z, home: self.homeOf(pi), pi: pi };
+      }).sort(function (a, b) { return a.z - b.z; });
+      feet.forEach(function (f) {
+        var p = self.players[f.pi]; if (!p) return;
+        var av = A.normalize(p.avatar);
+        var hp = self.proj(r, f.home.x, f.home.z, 1.3), hk = Math.min(2, hp.s / 300);
+        var still = self.proj(r, f.home.x * 0.95 - 0.16, f.home.z * 0.95);
+        var fp = self.proj(r, f.x, f.z);
+        var dim = f.pid === me ? 0.6 : 1;
+        if (self.replay && self.replay.pid !== f.pid) dim = 0.35;
+        ctx.save(); ctx.globalAlpha = dim;
+        self.leg(ctx, hp.x - 30 * hk, hp.y, still, av, hk, false);
+        self.leg(ctx, hp.x + 30 * hk, hp.y, fp, av, hk, !!carriers[f.pid]);
+        ctx.restore();
+        if (self.replay && self.replay.pid === f.pid && self.replay.trail) {
+          ctx.save(); ctx.strokeStyle = 'rgba(255,90,70,.85)'; ctx.setLineDash([6, 5]); ctx.lineWidth = 2.5; ctx.beginPath();
+          self.replay.trail.forEach(function (q, k) { var s = self.proj(r, q.x, q.z); if (k) ctx.lineTo(s.x, s.y); else ctx.moveTo(s.x, s.y); });
+          ctx.stroke(); ctx.restore();
+        }
+        if (!opts.noLabels) {
+          var lbl = (f.pid === me ? 'Sen' : p.name.split(' ').slice(-1)[0]) + (carriers[f.pid] ? ' · taş' : '') + (peek[f.pid] ? ' 👀' : '');
+          tag(ctx, lbl, fp.x, fp.y + 22 * fp.s / 300, f.pid === me ? '#ffd98a' : carriers[f.pid] ? '#ff8fcf' : '#d9c6a2');
+        }
       });
     }
+    // masanın alt yüzü (üstte koyu bant)
+    var tg = ctx.createLinearGradient(0, r.y, 0, r.y + 40); tg.addColorStop(0, 'rgba(0,0,0,.95)'); tg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = tg; ctx.fillRect(r.x, r.y, r.w, 40);
+    ctx.restore();
   };
 
-  UnderTable.prototype.leg = function (ctx, hx, hy, fp, sock, shoe, active, hk) {
-    var k = fp.s / 300; hk = Math.min(2.2, hk || k);
-    var ax = fp.x, ay = fp.y - 10 * k;
-    var dx = ax - hx, dy = ay - hy, L = Math.sqrt(dx * dx + dy * dy) || 1, nx = -dy / L, ny = dx / L;
-    var wh = 40 * hk, wa = 15 * k, mx = (hx + ax) / 2 + nx * 8 * k, my = (hy + ay) / 2 + ny * 8 * k;
+  // Taşı taşırken: sadece kendi dizlerim (ekranın altında)
+  UnderView.prototype.drawKnees = function (ctx, r, t, avatar) {
+    var av = A.normalize(avatar), col = shade(av.outfitColor || '#5a4636', -0.2);
+    var f = this.myFoot || { x: 0, z: 1 };
+    var ext = Math.max(0, Math.min(1, (1 - f.z) / 2.1));            // ne kadar uzandım
+    var lat = Math.max(-1, Math.min(1, f.x / 1.1));
+    var bump = this.bumpT && t - this.bumpT < 260 ? Math.sin((t - this.bumpT) / 18) * 6 : 0;
     ctx.save();
-    var col = A.shade ? A.shade(sock, -0.25) : sock;
+    ctx.beginPath(); ctx.rect(r.x, r.y, r.w, r.h); ctx.clip();
+    var g = ctx.createLinearGradient(0, r.y, 0, r.y + r.h); g.addColorStop(0, '#0b0604'); g.addColorStop(1, '#1c110a');
+    ctx.fillStyle = g; ctx.fillRect(r.x, r.y, r.w, r.h);
+    var cx = r.x + r.w / 2, base = r.y + r.h + 30, kw = Math.min(r.w * 0.16, 150);
+    // sol diz (sabit)
+    knee(ctx, cx - kw * 1.1, base, cx - kw * 0.95, r.y + r.h * 0.42, kw, col, 1);
+    // sağ diz: uzandıkça uzaklaşır (yukarı + küçülür), yana kayar
+    var kx = cx + kw * 0.95 + lat * r.w * 0.28 + bump, ky = r.y + r.h * (0.42 - ext * 0.3);
+    knee(ctx, cx + kw * 1.1, base, kx, ky, kw * (1 - ext * 0.4), col, 1);
+    if (this.moving) { ctx.fillStyle = 'rgba(201,167,122,.35)'; for (var i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(kx + (Math.random() - 0.5) * kw, ky + kw * 0.5 + Math.random() * 10, 2 + Math.random() * 2, 0, TAU); ctx.fill(); } }
+    ctx.restore();
+  };
+  function knee(ctx, bx, by, kx, ky, w, col, a) {
+    ctx.save(); ctx.globalAlpha = a;
+    var g = ctx.createLinearGradient(kx - w, 0, kx + w, 0); g.addColorStop(0, shade(col, -0.35)); g.addColorStop(0.5, col); g.addColorStop(1, shade(col, -0.45));
+    ctx.fillStyle = g; ctx.strokeStyle = '#120a06'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(bx - w * 0.75, by); ctx.quadraticCurveTo(kx - w * 0.75, (by + ky) / 2, kx - w * 0.55, ky + w * 0.1);
+    ctx.quadraticCurveTo(kx, ky - w * 0.42, kx + w * 0.55, ky + w * 0.1);
+    ctx.quadraticCurveTo(kx + w * 0.75, (by + ky) / 2, bx + w * 0.75, by);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,.1)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(kx, ky - w * 0.2); ctx.quadraticCurveTo((kx + bx) / 2 + 6, (ky + by) / 2, bx, by); ctx.stroke();
+    ctx.restore();
+  }
+
+  // Biri ıstakama ayak uzattı: ayak ıstakanın ardından yükselir (çıplak ayak, parmak arasında taş)
+  // Döndürür: görünen ayaklar [{carrier, prox, box}]
+  UnderView.prototype.drawIncoming = function (ctx, W, rackTop, t) {
+    var st = this.state, self = this, out = [];
+    this.hits = [];
+    if (!st || !st.games) return out;
+    if (Date.now() - (this.stateAt || 0) > 1500) return out;   // yayın kesildiyse eski ayak kalmasın
+    st.games.forEach(function (gm) {
+      if (gm.pid === self.opts.me) return;
+      var f = self.footOf(gm.pid); if (!f) return;
+      var d = Math.hypot(f.x - 0, f.z - 1.0);
+      if (d > 0.62) return;
+      var prox = 1 - d / 0.62;
+      var pi = self.pidx(gm.pid), p = self.players[pi]; if (!p) return;
+      var av = A.normalize(p.avatar);
+      var x = W / 2 + f.x * W * 0.42, rise = 18 + prox * 120;
+      var wob = Math.sin(t / 130 + pi) * 4 * (0.4 + prox);
+      var k = Math.min(1.25, W / 1200) * (0.85 + prox * 0.3);
+      var box = bareFootUp(ctx, x + wob, rackTop + 8, rise, k, av.skin, t, true);
+      out.push({ carrier: gm.pid, prox: prox, partner: gm.partner === self.opts.me });
+      self.hits.push({ type: 'footTile', carrier: gm.pid, x0: box.x0, x1: box.x1, y0: box.y0, y1: box.y1 });
+    });
+    return out;
+  };
+
+  // Dikine kalkmış çıplak ayak (tabanı bize dönük), parmaklar yukarıda; taş başparmakla ikinci parmak arasında
+  function bareFootUp(ctx, x, baseY, rise, k, skin, t, withTile) {
+    var top = baseY - rise;
+    var w = 44 * k, h = 110 * k;
+    ctx.save();
+    ctx.translate(x, top + h * 0.5);
+    ctx.rotate(Math.sin(t / 400) * 0.06);
+    // bilek/paça (ıstakanın arkasında kalır)
+    ctx.fillStyle = shade(skin, -0.12); ctx.strokeStyle = '#2a1b14'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(-w * 0.42, h * 0.2); ctx.lineTo(-w * 0.38, h * 1.2); ctx.lineTo(w * 0.38, h * 1.2); ctx.lineTo(w * 0.42, h * 0.2); ctx.closePath(); ctx.fill(); ctx.stroke();
+    // taban
+    ctx.fillStyle = skin;
+    ctx.beginPath(); ctx.ellipse(0, 0, w * 0.55, h * 0.48, 0, 0, TAU); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = shade(skin, 0.18); ctx.beginPath(); ctx.ellipse(0, h * 0.18, w * 0.32, h * 0.16, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = shade(skin, 0.12); ctx.beginPath(); ctx.ellipse(-w * 0.05, -h * 0.16, w * 0.36, h * 0.13, 0, 0, TAU); ctx.fill();
+    // parmaklar
+    var toes = [[-w * 0.36, -h * 0.5, 0.2], [-w * 0.1, -h * 0.56, 0.17], [w * 0.12, -h * 0.53, 0.15], [w * 0.3, -h * 0.47, 0.13], [w * 0.44, -h * 0.38, 0.11]];
+    toes.forEach(function (tt, i) {
+      var wig = Math.sin(t / 90 + i) * 1.5 * k;
+      ctx.fillStyle = skin; ctx.beginPath(); ctx.ellipse(tt[0], tt[1] + wig, w * tt[2], w * tt[2] * 1.25, 0, 0, TAU); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,.45)'; ctx.beginPath(); ctx.ellipse(tt[0], tt[1] - w * tt[2] * 0.6 + wig, w * tt[2] * 0.45, w * tt[2] * 0.3, 0, 0, TAU); ctx.fill();
+    });
+    var box = null;
+    if (withTile) {
+      ctx.save(); ctx.translate(-w * 0.23, -h * 0.66); ctx.rotate(-0.12);
+      var tw = 30 * k, th = 42 * k;
+      ctx.shadowColor = 'rgba(255,214,120,.8)'; ctx.shadowBlur = 10;
+      ctx.drawImage(T.get(null), -tw / 2, -th, tw, th);
+      ctx.restore();
+    }
+    ctx.restore();
+    box = { x0: x - w * 0.9, x1: x + w * 0.9, y0: top - 30 * k, y1: baseY };
+    return box;
+  }
+  UnderView.bareFootUp = bareFootUp;
+
+  // Masa altında bacak + çıplak ayak (yukarıdan bakış)
+  UnderView.prototype.leg = function (ctx, hx, hy, fp, av, hk, carrying) {
+    var k = fp.s / 300 * 1.5;
+    var ax = fp.x, ay = fp.y - 14 * k;
+    var dx = ax - hx, dy = ay - hy, L = Math.sqrt(dx * dx + dy * dy) || 1, nx = -dy / L, ny = dx / L;
+    var wh = 36 * hk, wa = 13 * k, mx = (hx + ax) / 2 + nx * 8 * k, my = (hy + ay) / 2 + ny * 8 * k;
+    var col = shade(av.outfitColor || '#5a4636', -0.25);
+    ctx.save();
     var g = ctx.createLinearGradient(hx + nx * wh, hy + ny * wh, hx - nx * wh, hy - ny * wh);
-    g.addColorStop(0, A.shade ? A.shade(col, -0.35) : col); g.addColorStop(0.45, col); g.addColorStop(1, A.shade ? A.shade(col, -0.45) : col);
+    g.addColorStop(0, shade(col, -0.35)); g.addColorStop(0.45, col); g.addColorStop(1, shade(col, -0.45));
     ctx.beginPath();
     ctx.moveTo(hx + nx * wh, hy + ny * wh);
     ctx.quadraticCurveTo(mx + nx * (wh + wa) / 2, my + ny * (wh + wa) / 2, ax + nx * wa, ay + ny * wa);
@@ -182,20 +246,25 @@
     ctx.quadraticCurveTo(mx - nx * (wh + wa) / 2, my - ny * (wh + wa) / 2, hx - nx * wh, hy - ny * wh);
     ctx.closePath();
     ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = '#1a0f09'; ctx.lineWidth = 2; ctx.stroke();
-    // ütü çizgisi
-    ctx.strokeStyle = 'rgba(255,255,255,.08)'; ctx.lineWidth = Math.max(1, 2 * k);
-    ctx.beginPath(); ctx.moveTo(hx, hy); ctx.quadraticCurveTo(mx, my, ax, ay); ctx.stroke();
     // gölge
-    ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.beginPath(); ctx.ellipse(fp.x, fp.y + 6 * k, 40 * k, 10 * k, 0, 0, TAU); ctx.fill();
-    // ayakkabı
-    ctx.fillStyle = shoe; ctx.strokeStyle = '#0c0705'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.ellipse(fp.x + 8 * k, fp.y - 4 * k, 34 * k, 15 * k, 0, 0, TAU); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,.18)'; ctx.beginPath(); ctx.ellipse(fp.x + 14 * k, fp.y - 10 * k, 14 * k, 4 * k, -0.2, 0, TAU); ctx.fill();
-    if (active) { ctx.strokeStyle = 'rgba(255,143,207,.5)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(fp.x + 8 * k, fp.y - 4 * k, 40 * k, 20 * k, 0, 0, TAU); ctx.stroke(); }
+    ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.beginPath(); ctx.ellipse(fp.x, fp.y + 5 * k, 34 * k, 9 * k, 0, 0, TAU); ctx.fill();
+    // çıplak ayak (ayakkabı yok: taş parmak arasında taşınır)
+    var skin = av.skin || '#e2aa7c';
+    ctx.fillStyle = skin; ctx.strokeStyle = '#2a1b14'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.ellipse(fp.x + 4 * k, fp.y - 4 * k, 26 * k, 12 * k, 0, 0, TAU); ctx.fill(); ctx.stroke();
+    for (var i = 0; i < 5; i++) {
+      var tx = fp.x + 26 * k + Math.cos(-0.9 + i * 0.42) * 6 * k, ty = fp.y - 4 * k + Math.sin(-0.9 + i * 0.42) * 12 * k;
+      ctx.beginPath(); ctx.ellipse(tx, ty, (i === 0 ? 5 : 3.6) * k, (i === 0 ? 4.4 : 3.2) * k, 0, 0, TAU); ctx.fill(); ctx.stroke();
+    }
+    if (carrying) {
+      ctx.save(); ctx.translate(fp.x + 30 * k, fp.y - 14 * k); ctx.rotate(-0.35);
+      ctx.shadowColor = 'rgba(255,143,207,.9)'; ctx.shadowBlur = 10;
+      ctx.drawImage(T.get(null), -9 * k, -24 * k, 18 * k, 25 * k); ctx.restore();
+    }
     ctx.restore();
   };
 
-  UnderTable.prototype.drawCat = function (ctx, p, t) {
+  UnderView.prototype.drawCat = function (ctx, p, t) {
     var k = p.s / 300;
     ctx.save(); ctx.translate(p.x, p.y); ctx.scale(k, k);
     ctx.fillStyle = 'rgba(0,0,0,.4)'; ctx.beginPath(); ctx.ellipse(0, 4, 40, 8, 0, 0, TAU); ctx.fill();
@@ -208,27 +277,21 @@
     ctx.beginPath(); ctx.moveTo(-30, -20); ctx.quadraticCurveTo(-52, -30 + Math.sin(t / 300) * 8, -46, -50); ctx.lineWidth = 7; ctx.strokeStyle = '#e08a3c'; ctx.stroke();
     ctx.fillStyle = '#4aa3e8'; ctx.beginPath(); ctx.arc(28, -31, 2.5, 0, TAU); ctx.fill(); ctx.fillStyle = '#e8b030'; ctx.beginPath(); ctx.arc(36, -31, 2.5, 0, TAU); ctx.fill();
     ctx.restore();
-    this.tag(ctx, 'kedi', p.x, p.y + 16 * k, '#e08a3c');
   };
 
-  UnderTable.prototype.tag = function (ctx, txt, x, y, col) {
+  function tag(ctx, txt, x, y, col) {
     ctx.save(); ctx.font = '700 11px Inter, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     var w = ctx.measureText(txt).width + 12;
-    U.rrFill(ctx, x - w / 2, y - 9, w, 18, 'rgba(10,5,2,.75)');
+    rrFill(ctx, x - w / 2, y - 9, w, 18, 'rgba(10,5,2,.75)');
     ctx.fillStyle = col || '#fff'; ctx.fillText(txt, x, y + 0.5); ctx.restore();
-  };
-  UnderTable.prototype.text = function (txt, x, y, col, size) {
-    var ctx = this.ctx; ctx.save(); ctx.font = '800 ' + (size || 14) + 'px Inter, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = col || '#fff'; ctx.fillText(txt, x, y); ctx.restore();
-  };
+  }
+  function rrFill(ctx, x, y, w, h, col) {
+    var r = Math.min(12, h / 2);
+    ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+    ctx.fillStyle = col; ctx.fill();
+  }
+  function shade(c, amt) { return A.shade ? A.shade(c, amt) : c; }
+  UnderView.tag = tag; UnderView.rrFill = rrFill;
 
-  var U = {
-    rrFill: function (ctx, x, y, w, h, col) {
-      var r = Math.min(12, h / 2);
-      ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
-      ctx.fillStyle = col; ctx.fill();
-    }
-  };
-
-  KH.UnderTable = UnderTable;
+  KH.UnderView = UnderView;
 })(typeof window !== 'undefined' ? window : globalThis);

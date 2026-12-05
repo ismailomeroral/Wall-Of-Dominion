@@ -310,6 +310,12 @@
     ctx.setTransform(d, 0, 0, d, 0, 0);
     var sx = 0, sy = 0;
     if (this.shakeT > 0) { this.shakeT -= dt; var a = this.shakeT / 300 * 6; sx = (Math.random() - 0.5) * a; sy = (Math.random() - 0.5) * a; }
+    // kamera kayması (masaya eğilme / masa altı): tüm dünya yukarı kayar
+    var csT = this.camShiftTarget || 0;
+    this.camShift = (this.camShift || 0) + (csT - (this.camShift || 0)) * Math.min(1, dt / 110);
+    if (Math.abs(this.camShift - csT) < 0.5) this.camShift = csT;
+    var cs = this.camShift;
+    ctx.save(); ctx.translate(0, -cs);
     if (this.bg) ctx.drawImage(this.bg, 0, 0, W, H);
     else { ctx.fillStyle = '#20130c'; ctx.fillRect(0, 0, W, H); }
     this.drawClock(ctx);
@@ -342,8 +348,10 @@
       this.drawPenaltyBadge(ctx, t);
     }
     this.drawParticles(ctx, dt);
-    if (this.drawOverlay) this.drawOverlay(ctx, t, dt);
     ctx.restore();
+    ctx.restore();
+    if (this.drawUnderLayer) this.drawUnderLayer(ctx, t, dt);
+    if (this.drawOverlay) this.drawOverlay(ctx, t, dt);
   };
 
   Scene.prototype.drawClock = function (ctx) {
@@ -1059,6 +1067,9 @@
 
   // ---------- etkileşim ----------
   Scene.prototype.hitTest = function (x, y) {
+    var uh = this.underHits || [];
+    for (var u = uh.length - 1; u >= 0; u--) { var q = uh[u]; if (x >= q.x0 && x <= q.x1 && y >= q.y0 && y <= q.y1) return q; }
+    y += this.camShift || 0;
     for (var i = this.hitBoxes.length - 1; i >= 0; i--) {
       var h = this.hitBoxes[i];
       if (x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1) return h;

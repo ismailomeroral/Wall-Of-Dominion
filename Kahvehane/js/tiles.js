@@ -53,7 +53,7 @@
     return c;
   }
 
-  function key(t) { return !t ? 'B' : t.fake ? 'F' : t.c + t.n; }
+  function key(t) { return !t || (t.down && t.c == null && !t.fake) ? 'B' : t.fake ? 'F' : t.c + t.n; }
   function get(t) { var k = key(t); if (!cache[k]) cache[k] = draw(t); return cache[k]; }
   function url(t) { var k = key(t); if (!urls[k]) urls[k] = get(t).toDataURL('image/png'); return urls[k]; }
   function reset() { cache = {}; urls = {}; }

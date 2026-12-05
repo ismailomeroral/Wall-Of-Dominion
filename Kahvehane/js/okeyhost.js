@@ -169,21 +169,36 @@
       // dumanın içinde botlar da el sallar (şaşırtmaca)
       s.players.forEach(function (p, i) {
         if (i === si || !self.auto[p.id]) return;
-        if (rng() < 0.3) self.later(rand(300, 2200, rng), function () { self.botHandPath(i, null, true); }, true);
+        if (rng() < 0.15) self.later(rand(600, 3000, rng), function () { self.botHandPath(i, null, true); }, true);
       });
-      this.botSuspicion(e.pid, 0.18);
+      this.botSuspicion(e.pid, 0.1);
     }
     if (e.t === 'footStart') {
       var fi = this.idx(e.pid), team = fi % 2;
       this.feet[e.pid] = this.feet[e.pid] || this.home(fi);
       s.players.forEach(function (p, i) {
         if (!self.auto[p.id] || i % 2 === team) return;
-        if (rng() < 0.55) self.later(rand(600, 1600, rng), function () { if (self.state && self.state.phase !== 'over') self.dispatch({ type: 'peek', pid: p.id }); }, true);
+        if (rng() < 0.35) self.later(rand(900, 2200, rng), function () { if (self.state && self.state.phase !== 'over') self.dispatch({ type: 'peek', pid: p.id }); }, true);
       });
-      this.botSuspicion(e.pid, 0.15);
+      this.botSuspicion(e.pid, 0.1);
       this.yanciReact('foot', e);
     }
     if (e.t === 'accuse' || e.t === 'slap' || e.t === 'referee') this.hands = {};
+    if ((e.t === 'open' || e.t === 'meld' || e.t === 'add') && s.rules.hile) {
+      var downs = [];
+      (e.melds || (e.meld ? [e.meld] : [])).forEach(function (m) { m.tiles.forEach(function (t) { if (t.down && t.dl > 0) downs.push({ meld: m.id, tile: t.id }); }); });
+      if (downs.length) {
+        var oi = this.idx(e.pid), owner = s.players[oi];
+        s.players.forEach(function (p, i) {
+          if (!self.auto[p.id] || i === oi || (s.rules.esli && i % 2 === oi % 2)) return;
+          var prob = 0.1 + Math.min(0.35, owner.suspicion / 200);
+          if (rng() < prob) {
+            var d = downs[Math.floor(rng() * downs.length)];
+            self.later(rand(2500, 14000, rng), function () { if (self.state && self.state.phase !== 'over') self.dispatch({ type: 'flip', pid: p.id, meld: d.meld, tile: d.tile }); }, true);
+          }
+        });
+      }
+    }
   };
 
   OkeyHost.prototype.botSuspicion = function (suspectPid, prob) {
@@ -252,6 +267,20 @@
   };
   OkeyHost.prototype.footIn = function (pid, a, r) { if (this.state) this.feet[pid] = { a: a, r: Math.min(1.25, r) }; };
   OkeyHost.prototype.footRet = function (pid, tile) { this.footRets[pid] = tile; };
+  // Biri ıstakasının yanına uzanan ayaktaki taşı kaptı: eşse takas, rakipse taş düşer
+  OkeyHost.prototype.footGrab = function (pid, carrierPid, ret) {
+    var s = this.state; if (!s || s.phase === 'over') return { ok: false };
+    var ci = this.idx(carrierPid), gi = this.idx(pid);
+    var g = s.footGames[ci]; if (!g || gi < 0 || gi === ci) return { ok: false, error: 'Ayak çekildi.' };
+    var cf = this.feet[carrierPid]; if (!cf) return { ok: false };
+    if (dist(cf, this.home(gi)) > 0.62) return { ok: false, error: 'Ayak uzakta.' };
+    if (gi === g.partner) {
+      var ph = s.players[gi].hand;
+      if (ret == null || !ph.some(function (t) { return t.id === ret; })) ret = OB.chooseDiscard(s, gi, null).id;
+      return this.dispatch({ type: 'footSwap', pid: carrierPid, sys: true, ret: ret });
+    }
+    return this.dispatch({ type: 'footDrop', pid: carrierPid, sys: true, by: pid });
+  };
 
   OkeyHost.prototype.home = function (i) { return { a: this.seatAngle(i), r: 1.0 }; };
 
@@ -261,7 +290,12 @@
     var now = Date.now(), self = this, rng = this.rng;
     var games = Object.keys(s.footGames);
     var peekers = s.players.filter(function (p) { return p.peekUntil > now; });
-    if (!games.length && !peekers.length) { this.underOn = false; return; }
+    if (!games.length && !peekers.length) {
+      // son bir kez boş durum yayınla ki istemciler eski ayakları göstermesin
+      if (this.underOn) { this.underOn = false; this.feet = {}; this.stream({ t: 'under', cat: { a: this.cat.a, r: this.cat.r }, feet: s.players.map(function (p, i) { return { pid: p.id, a: self.home(i).a, r: 1.0 }; }), games: [], peek: [] }); }
+      return;
+    }
+    this.underOn = true;
     var dt = 0.05 / this.speed;
     // katılımcılar
     var active = {};
@@ -321,7 +355,8 @@
       if (dist(cf, c) < 0.13) { done[i] = 1; self.dispatch({ type: 'footCat', pid: carrierPid, sys: true }); return; }
       // eşiyle temas
       var pf = self.feet[partnerPid];
-      if (pf && dist(cf, pf) < R) {
+      // insan eş taşı kendisi kapar (ıstakasının yanında beliren ayaktan); otomatik takas yalnızca botlarda
+      if (pf && dist(cf, pf) < R && self.auto[partnerPid]) {
         self.contact[i] = (self.contact[i] || 0) + 50;
         if (self.contact[i] >= 250) {
           done[i] = 1; self.contact[i] = 0;
@@ -357,7 +392,9 @@
         var now = self.now();
         s.players.forEach(function (p, i) {
           if (!self.auto[p.id]) return;
-          if (now > p.smokeReady && rng() < 0.07) {
+          if (now - (self.lastBotCheat || 0) < 16000) return;
+          if (now > p.smokeReady && rng() < 0.03) {
+            self.lastBotCheat = now;
             var r = self.dispatch({ type: 'smoke', pid: p.id });
             if (r.ok && rng() < 0.55) {
               var opp = s.players.filter(function (x, j) { return j !== i && (!s.rules.esli || j % 2 !== i % 2); });
@@ -374,7 +411,8 @@
               self.later(rand(300, 900, rng), function () { if (feintFirst) self.botHandPath(i, null, true, go); else go(); }, true);
             }
           }
-          if (s.rules.esli && rng() < 0.035 && p.hand.length > 2 && now > p.footReady && !s.footGames[i]) {
+          if (s.rules.esli && rng() < 0.012 && p.hand.length > 2 && now > p.footReady && !s.footGames[i]) {
+            self.lastBotCheat = now;
             var gift = OB.chooseDiscard(s, i, null);
             self.dispatch({ type: 'footStart', pid: p.id, tile: gift.id });
           }

@@ -16,6 +16,8 @@ for (let k = 0; k < N; k++) {
   });
   // yancı yok (insan yok) -> sadece Sabri; ayak oyunu için sık başlat
   h.startRound();
+  // bot hilesi seyrekleşti: bir ayak oyununu elle başlat (simülasyonu sınamak için)
+  setTimeout(() => { if (h.state && h.state.phase !== 'over') { const p = h.state.players[0]; const t = p.hand[0]; if (t) h.dispatch({ type: 'footStart', pid: p.id, tile: t.id }); } }, 2500);
 }
 setTimeout(() => {
   console.log('biten', done, '/', N);
@@ -23,5 +25,7 @@ setTimeout(() => {
   console.log('akışlar', JSON.stringify(streams));
   assert.strictEqual(done, N);
   assert.ok((counts.footStart || 0) > 0, 'ayak oyunu oynanmalı');
+  const ends = ['footSwap', 'footDrop', 'footEnd', 'footCat', 'footCross', 'footSpill'].reduce((a, k) => a + (counts[k] || 0), 0);
+  assert.ok(ends > 0, 'ayak oyunu sonuçlanmalı');
   console.log('HOST2 GEÇTİ'); process.exit(0);
 }, 70000);
