@@ -53,6 +53,7 @@ for (let g = 0; g < 160; g++) {
 }
 console.log('okey oyunları', games, 'biten', finished, 'açılış', opens, 'çift', cift, 'işleme', adds, 'ceza', pens, 'en uzun', maxSteps);
 assert.strictEqual(finished, games);
+
 assert.ok(opens > games, 'botlar açabilmeli');
 
 // ---- hileler ----
@@ -81,15 +82,59 @@ r = O.apply(s, { type: 'steal', pid: 'b', tile: s.players[1].hand[0].id, from: '
 assert.ok(r.ok, r.error);
 r = O.apply(s, { type: 'accuse', pid: 'c', target: 'b', now: now + 8000 });
 assert.ok(r.ok && !r.events.find(e => e.t === 'accuse').caught);
-// ayak altı
+// ayak altı: başlat + sistem takası
 const aTile = s.players[0].hand[2].id;
-r = O.apply(s, { type: 'foot', pid: 'a', tile: aTile, now: now + 9000 });
+r = O.apply(s, { type: 'footStart', pid: 'a', tile: aTile, now: now + 9000 });
 assert.ok(r.ok, r.error);
-assert.ok(s.players[2].hand.some(t => t.id === aTile));
-r = O.apply(s, { type: 'footReturn', pid: 'c', tile: s.players[2].hand[0].id, now: now + 9500 });
+r = O.apply(s, { type: 'discard', pid: 'a', tile: aTile, now: now + 9100 });
+assert.ok(!r.ok, 'masanın altındaki taş atılamaz');
+r = O.apply(s, { type: 'footSwap', pid: 'a', now: now + 9500 });
+assert.ok(!r.ok, 'sistem hamlesi istemciden gelemez');
+const cRet = s.players[2].hand[0].id;
+r = O.apply(s, { type: 'footSwap', pid: 'a', sys: true, ret: cRet, now: now + 9500 });
 assert.ok(r.ok, r.error);
-assert.strictEqual(s.players[0].hand.length, 22); assert.strictEqual(s.players[2].hand.length, 21);
+assert.ok(s.players[2].hand.some(t => t.id === aTile) && s.players[0].hand.some(t => t.id === cRet));
+assert.strictEqual(O.eventsFor(r.events, 'b').filter(e => e.t === 'footGot').length, 0);
 assert.strictEqual(total(s), 106);
+// düşme: +101 ve taş desteye
+const bTile = s.players[1].hand[0].id, pen0 = s.players[1].roundPen;
+r = O.apply(s, { type: 'footStart', pid: 'b', tile: bTile, now: now + 10000 }); assert.ok(r.ok, r.error);
+r = O.apply(s, { type: 'footDrop', pid: 'b', sys: true, by: 'a', now: now + 11000 }); assert.ok(r.ok, r.error);
+assert.ok(s.players[1].roundPen >= pen0 + 101); assert.strictEqual(total(s), 106);
+// çapraz sürpriz
+s.players.forEach(p => { p.footReady = 0; });
+const c1 = s.players[2].hand[1].id, d1 = s.players[3].hand[1].id;
+assert.ok(O.apply(s, { type: 'footStart', pid: 'c', tile: c1, now: now + 12000 }).ok);
+assert.ok(O.apply(s, { type: 'footStart', pid: 'd', tile: d1, now: now + 12000 }).ok);
+r = O.apply(s, { type: 'footCross', pid: 'c', other: 'd', sys: true, now: now + 13000 }); assert.ok(r.ok, r.error);
+assert.ok(s.players[3].hand.some(t => t.id === c1) && s.players[2].hand.some(t => t.id === d1));
+// kedi
+s.players.forEach(p => { p.footReady = 0; });
+assert.ok(O.apply(s, { type: 'footStart', pid: 'a', tile: s.players[0].hand[3].id, now: now + 14000 }).ok);
+r = O.apply(s, { type: 'footCat', pid: 'a', sys: true, now: now + 15000 }); assert.ok(r.ok, r.error);
+assert.strictEqual(s.catPile.length, 1);
+assert.strictEqual(total(s) + s.catPile.length, 106);
+// koruma -> şaplak
+s.players.forEach(p => { p.smokeReady = 0; p.guardReady = 0; });
+assert.ok(O.apply(s, { type: 'guard', pid: 'b', now: now + 20000 }).ok);
+assert.ok(O.apply(s, { type: 'smoke', pid: 'c', now: now + 20000 }).ok);
+const cp0 = s.players[2].roundPen;
+r = O.apply(s, { type: 'steal', pid: 'c', tile: s.players[2].hand[0].id, from: 'b', now: now + 21000 });
+assert.ok(r.ok && r.events.some(e => e.t === 'slap')); assert.ok(s.players[2].roundPen > cp0);
+// ocakçı hakem
+s.teaReady = 0;
+assert.ok(O.apply(s, { type: 'tea', pid: 'a', now: now + 30000 }).ok);
+assert.ok(O.apply(s, { type: 'smoke', pid: 'd', now: now + 31000 }).ok || true);
+s.players[3].smokeUntil = now + 40000; s.players[3].stoleThisSmoke = false;
+r = O.apply(s, { type: 'steal', pid: 'd', tile: s.players[3].hand[0].id, from: 'deck', now: now + 33000 });
+assert.ok(r.ok && r.events.some(e => e.t === 'referee'), 'ocakçı görmeli');
+// yancı kendi patronunu ispiyonlar
+s.players[0].smokeReady = 0; s.players[0].stoleThisSmoke = false;
+assert.ok(O.apply(s, { type: 'smoke', pid: 'a', now: now + 50000 }).ok);
+assert.ok(O.apply(s, { type: 'steal', pid: 'a', tile: s.players[0].hand[0].id, from: 'deck', now: now + 50500 }).ok);
+const ap0 = s.players[0].roundPen;
+r = O.apply(s, { type: 'accuse', pid: 'a', target: 'a', yanci: 'Cevdet', now: now + 51000 });
+assert.ok(r.ok && r.events.find(e => e.t === 'accuse').caught); assert.ok(s.players[0].roundPen > ap0);
 console.log('hile testleri tamam');
 
 // ---- host ile asenkron oyun (hızlı) ----

@@ -235,7 +235,7 @@ select { background: rgba(0,0,0,.35); color: var(--cream); border: 1px solid rgb
 .tile.new { box-shadow: 0 0 0 2px #7ee0a0, 0 3px 0 #b9a37a, 0 5px 8px rgba(0,0,0,.4); }
 .tile.gone { visibility: hidden; }
 .tile .jk { position: absolute; left: 50%; top: -9px; transform: translateX(-50%); background: #e1b44a; color: #2a1608; font-size: 9px; font-weight: 900; padding: 1px 5px; border-radius: 6px; letter-spacing: .04em; }
-.tile.ghost { position: fixed !important; z-index: 60; pointer-events: none; width: var(--tw); height: calc(var(--tw) * 1.4); transition: none; box-shadow: 0 16px 30px rgba(0,0,0,.6); }
+.tile.ghost { position: fixed !important; left: 0; top: 0; margin: 0; z-index: 60; pointer-events: none; width: var(--tw); height: calc(var(--tw) * 1.4); transition: none; box-shadow: 0 16px 30px rgba(0,0,0,.6); }
 .tile.ghost.ok { box-shadow: 0 0 0 3px #ffd678, 0 16px 30px rgba(0,0,0,.6); }
 .rack-info { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: #f6e7c8; margin: 0 2px 4px; font-weight: 700; }
 .rack-info .ok { color: #7ee0a0; }
@@ -248,3 +248,55 @@ select { background: rgba(0,0,0,.35); color: var(--cream); border: 1px solid rgb
 @media (max-width: 760px) { .rack { padding: 6px 4px 4px; } .rack-row { gap: 2px; } }
 
 #screen-game { -webkit-user-select: none; user-select: none; }
+
+/* ---------- okey v2: adım çubuğu, duyuru, masa altı, hile çubuğu ---------- */
+.steps { position: absolute; left: 50%; transform: translateX(-50%); top: 56px; display: flex; gap: 6px; }
+.steps span { background: rgba(20,10,5,.75); border: 1px solid rgba(225,180,74,.25); color: #a8916f; font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 20px; }
+.steps span.on { background: linear-gradient(180deg, #f3d27a, #c98d2a); color: #2a1608; border-color: #ffe7a6; box-shadow: 0 0 16px rgba(255,214,120,.45); animation: pulse2 1.2s infinite; }
+.steps span.done { color: #7ee0a0; border-color: rgba(126,224,160,.4); }
+@keyframes pulse2 { 50% { box-shadow: 0 0 4px rgba(255,214,120,.2); } }
+.announce { position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%); z-index: 8; background: rgba(15,8,4,.92); border: 2px solid #e1b44a; border-radius: 18px; padding: 14px 18px; box-shadow: 0 20px 60px rgba(0,0,0,.7); max-width: 94vw; text-align: center; animation: annIn .3s ease; pointer-events: none; }
+.announce h3 { margin: 0 0 10px; font-family: var(--serif); color: var(--gold2); font-size: 22px; }
+.announce .ann-melds { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+.announce .ann-meld { background: rgba(255,255,255,.05); border-radius: 10px; padding: 6px 8px 4px; }
+.announce .ann-meld img { width: 34px; height: 48px; margin: 0 1px; }
+.announce .ann-meld div { font-size: 12px; font-weight: 800; color: #7ee0a0; margin-top: 2px; }
+@keyframes annIn { from { opacity: 0; transform: translate(-50%, -40%) scale(.9); } }
+.under-wrap { position: absolute; inset: 0; z-index: 7; transform: translateY(105%); transition: transform .45s cubic-bezier(.2,.8,.2,1); pointer-events: none; }
+.under-wrap.open { transform: none; pointer-events: auto; }
+.under-wrap canvas { width: 100%; height: 100%; display: block; cursor: none; touch-action: none; }
+.under-close { position: absolute; right: 12px; top: 12px; }
+#screen-game.under #scene { transform: translateY(-30%) scale(1.05); filter: brightness(.5); transition: transform .45s, filter .45s; }
+#scene { transition: transform .45s, filter .45s; }
+.cheat-bar { position: absolute; right: 10px; top: 96px; display: flex; flex-direction: column; gap: 6px; z-index: 5; }
+.cheat-bar button { text-align: left; font-size: 13px; padding: 8px 12px; min-width: 150px; background: rgba(20,10,5,.82); border: 1px solid rgba(225,180,74,.3); }
+.cheat-bar button kbd { float: right; margin-left: 10px; font: 700 11px Inter, sans-serif; background: rgba(255,255,255,.12); border-radius: 4px; padding: 1px 5px; color: #d9c6a2; }
+.cheat-bar button.hot { border-color: #ff8fcf; box-shadow: 0 0 14px rgba(255,143,207,.4); }
+.cheat-bar .cd { color: #a8916f; }
+.rack-row { position: relative; }
+.grp { position: absolute; bottom: -15px; height: 13px; border-radius: 0 0 6px 6px; font: 800 10px/13px Inter, sans-serif; text-align: center; pointer-events: none; }
+.grp.ok { background: rgba(126,224,160,.85); color: #0f3a22; }
+.grp.pair { background: rgba(143,208,255,.85); color: #0c2a55; }
+.grp.bad { background: rgba(255,107,90,.28); color: #ffb3a8; height: 4px; bottom: -6px; overflow: hidden; }
+.rack-row { margin-bottom: 16px !important; }
+.tile.lifted { visibility: hidden; }
+.rack.guarded::after { content: '🖐️ 🖐️ Korunuyor'; position: absolute; inset: 0; display: grid; place-items: center; font: 900 30px Inter, sans-serif; color: #fff; text-shadow: 0 3px 10px #000; background: rgba(143,208,255,.18); border-radius: 14px; pointer-events: none; }
+.tile.locked { filter: grayscale(.7) brightness(.8); }
+.zone-modal .zm { display: flex; flex-wrap: wrap; gap: 14px; }
+.zone-modal .zm div { background: rgba(255,255,255,.05); padding: 8px; border-radius: 10px; }
+.zone-modal img { width: 40px; height: 56px; margin: 0 1px; }
+.whisper-toast { position: absolute; left: 14px; bottom: 230px; max-width: 320px; background: #f3ecff; color: #2a1b14; border: 2px solid #2a1b14; border-radius: 14px; padding: 8px 12px; font-weight: 800; font-size: 13px; z-index: 6; box-shadow: 0 10px 24px rgba(0,0,0,.4); }
+.yanci-panel select { margin-left: 6px; }
+@media (max-width: 760px) { .cheat-bar { top: 110px; right: 4px; } .cheat-bar button { min-width: 0; font-size: 12px; padding: 6px 8px; } .cheat-bar button kbd { display: none; } .steps { top: 100px; } .steps span { font-size: 10px; padding: 3px 6px; } }
+
+.tile.ghost[data-n]::after { content: '×' attr(data-n); position: absolute; top: -12px; right: -14px; min-width: 26px; height: 22px; padding: 0 4px; border-radius: 11px; background: var(--gold); color: #2a1608; font-weight: 900; font-size: 12px; display: grid; place-items: center; }
+.cheat-bar .cd { opacity: .8; font-size: 11px; margin-left: 2px; }
+
+.cheat-bar button i { font-style: normal; }
+@media (max-width: 760px) {
+  .steps { display: none !important; }
+  .cheat-bar { top: auto; bottom: calc(var(--bottom-h, 250px) + 6px); right: 4px; left: auto; flex-direction: column; gap: 4px; }
+  .cheat-bar button { width: 40px; height: 40px; min-width: 0; padding: 0; text-align: center; font-size: 18px; border-radius: 50%; }
+  .cheat-bar button .lbl, .cheat-bar button kbd { display: none; }
+  .cheat-bar button .cd { display: none; }
+}

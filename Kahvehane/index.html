@@ -67,6 +67,7 @@
           <div class="row join-row">
             <input id="join-code" maxlength="8" placeholder="ODA KODU" autocomplete="off" aria-label="Oda kodu">
             <button class="secondary" id="btn-join" type="button">Katıl</button>
+            <button class="ghost" id="btn-join-yanci" type="button" title="Oyuncu olmadan birinin yanına otur">👀 Yancı ol</button>
           </div>
         </div>
         <details class="rules-box" id="rules-box">
@@ -117,6 +118,7 @@
         <span class="chip" id="hud-round">El 1</span>
       </div>
       <div class="status" id="status"><span class="dot" id="status-dot"></span><span id="status-text">Kartlar dağıtılıyor…</span></div>
+      <div class="steps hidden" id="steps"><span data-step="1">① Taş al</span><span data-step="2">② Diz · Aç · İşle</span><span data-step="3">③ Taş at</span></div>
       <div class="hud-right">
         <button class="icon-btn" id="btn-tea" title="Çay iç (bardağa da tıklayabilirsin)" type="button">☕</button>
         <button class="icon-btn" id="btn-emote" title="Laf at" type="button">💬</button>
@@ -127,7 +129,9 @@
       </div>
     </div>
     <div class="emote-menu hidden" id="emote-menu"></div>
-    <div class="foot-banner hidden" id="foot-banner"></div>
+    <div class="announce hidden" id="announce"></div>
+    <div class="under-wrap" id="under-wrap"><canvas id="under"></canvas><button class="ghost small under-close" type="button" id="btn-under-close">Masaya dön (Esc)</button></div>
+    <div class="cheat-bar hidden" id="cheat-bar"></div>
     <div class="smoke-veil hidden" id="smoke-veil"><span>💨 Duman seni gizliyor! Bir taş seç, sonra desteye ya da bir rakibe sürükle (ya da düğmeyi kullan).</span></div>
     <div class="target-banner hidden" id="target-banner">
       <div class="tb-text">🎯 Cezayı kime atacaksın? Masadan birine tıkla.</div>
@@ -159,6 +163,7 @@
 <script src="js/okeyhost.js"></script>
 <script src="js/tiles.js"></script>
 <script src="js/okeyscene.js"></script>
+<script src="js/undertable.js"></script>
 <script src="js/net.js"></script>
 <script src="js/main.js"></script>
 </body>

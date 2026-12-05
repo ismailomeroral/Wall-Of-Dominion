@@ -224,6 +224,36 @@
             border-color: #ffffff;
             box-shadow: 0 0 0 2px #0f172a, 0 0 0 4px #fbbf24;
         }
+        /* ---- Sade HUD yardımcıları ---- */
+        :root { --hud-h: 64px; }
+        .hud-icon-btn {
+            min-width: 30px; height: 30px; padding: 0 7px;
+            display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+            border-radius: 9px; font-size: 13px; font-weight: 700; line-height: 1;
+            color: #e2e8f0; background: rgba(30, 41, 59, 0.75);
+            border: 1px solid rgba(71, 85, 105, 0.55);
+            transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        }
+        .hud-icon-btn:hover { background: rgba(51, 65, 85, 0.95); border-color: rgba(251, 191, 36, 0.55); color: #fde68a; }
+        .hud-icon-btn.is-muted { color: #64748b; background: rgba(15, 23, 42, 0.85); }
+        .hud-res {
+            position: relative; display: flex; align-items: center; gap: 5px;
+            padding: 3px 9px; border-radius: 9px; border: 1px solid; transition: all 0.2s ease;
+        }
+        .hud-res .inc { font-size: 10px; font-weight: 700; opacity: 0.75; }
+        .cost-tag {
+            display: inline-flex; align-items: center; gap: 3px; margin-left: 4px;
+            padding: 1px 5px; border-radius: 6px; font-size: 10px; font-weight: 700;
+            background: rgba(2, 6, 23, 0.45); color: inherit; opacity: 0.9; white-space: nowrap;
+        }
+        #left-sidebar { top: var(--hud-h); max-height: calc(100vh - var(--hud-h) - 140px); }
+        #left-sidebar .glass-panel { background: rgba(15, 23, 42, 0.84); }
+        #game-log > div { line-height: 1.35; }
+        @media (max-width: 639px) {
+            #top-hud .hud-res { padding: 2px 6px; }
+            #top-hud .hud-res .inc { display: none; }
+            #left-sidebar { width: 13.5rem; }
+        }
         /* Custom scrollbar */
         ::-webkit-scrollbar { width: 6px; height: 6px; }
         ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.5); }
@@ -251,77 +281,74 @@
         </div>
     </div>
 
-    <!-- ÜST DURUM ÇUBUĞU (HUD) -->
-    <div id="top-hud" class="hidden absolute top-0 left-0 right-0 z-20 p-2 sm:p-3 pointer-events-none flex flex-wrap items-center justify-between gap-2">
+    <!-- ÜST DURUM ÇUBUĞU (HUD) — sade: solda krallığın, ortada aşama, sağda araçlar -->
+    <div id="top-hud" class="hidden absolute top-0 left-0 right-0 z-20 p-2 sm:p-3 pointer-events-none flex flex-wrap items-start justify-between gap-2">
         <!-- Sol: Aktif Oyuncu & Kaynaklar -->
-        <div id="hud-left-panel" class="glass-panel rounded-xl px-3.5 py-2 pointer-events-auto flex flex-wrap items-center gap-3 transition-all duration-300">
-            <div class="flex items-center gap-2.5">
-                <div id="hud-brand-crest" class="hidden sm:flex items-center justify-center shrink-0" title="Walls of Dominion"></div>
+        <div id="hud-left-panel" class="glass-panel rounded-xl px-3 py-2 pointer-events-auto flex flex-wrap items-center gap-3 transition-all duration-300">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <div id="hud-brand-crest" class="hidden" title="Walls of Dominion"></div>
                 <div id="hud-player-avatar" class="shrink-0 flex items-center justify-center"></div>
-                <div id="hud-player-dot" class="w-3 h-3 rounded-full ring-2 ring-white shadow shrink-0"></div>
-                <div>
+                <div id="hud-player-dot" class="hidden"></div>
+                <div class="min-w-0">
                     <div class="flex items-center gap-1.5">
                         <span class="text-[10px] uppercase tracking-wider text-amber-400 font-semibold" id="hud-turn-badge">TUR 1</span>
                         <span id="hud-turn-status-pill" class="px-1.5 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-emerald-500/20 border border-emerald-400/60 text-emerald-300">● SIRA SENDE</span>
                     </div>
-                    <div class="text-sm sm:text-base font-bold text-white leading-tight" id="hud-player-name">Oyuncu 1</div>
+                    <div class="text-sm sm:text-base font-bold text-white leading-tight truncate max-w-[180px] sm:max-w-[220px]" id="hud-player-name">Oyuncu 1</div>
                 </div>
             </div>
 
-            <div class="h-7 w-px bg-slate-700 hidden sm:block"></div>
-
             <!-- Kaynaklar -->
-            <div class="flex items-center gap-2.5 text-xs sm:text-sm font-semibold">
-                <div id="res-pill-gold" class="relative flex items-center gap-1.5 bg-amber-950/75 border border-amber-400/50 px-2.5 py-1 rounded-lg transition-all" title="Altın (Gelir ve Satın Alma)">
-                    <span class="text-amber-400">🪙</span>
+            <div class="flex items-center gap-1.5 text-xs sm:text-sm font-semibold">
+                <div id="res-pill-gold" class="hud-res bg-amber-950/70 border-amber-400/45" title="Altın (Gelir ve Satın Alma)">
+                    <span>🪙</span>
                     <span id="res-gold" class="text-amber-100 font-extrabold">8</span>
-                    <span id="inc-gold" class="text-[11px] font-bold text-amber-300">(+2)</span>
+                    <span id="inc-gold" class="inc text-amber-300">(+2)</span>
                 </div>
-                <div id="res-pill-wood" class="relative flex items-center gap-1.5 bg-emerald-950/75 border border-emerald-400/50 px-2.5 py-1 rounded-lg transition-all" title="Odun (Duvar, Bina ve Ordu)">
-                    <span class="text-emerald-400">🪵</span>
+                <div id="res-pill-wood" class="hud-res bg-emerald-950/70 border-emerald-400/45" title="Odun (Duvar, Bina ve Ordu)">
+                    <span>🪵</span>
                     <span id="res-wood" class="text-emerald-100 font-extrabold">3</span>
-                    <span id="inc-wood" class="text-[11px] font-bold text-emerald-300">(+0)</span>
+                    <span id="inc-wood" class="inc text-emerald-300">(+0)</span>
                 </div>
-                <div id="res-pill-iron" class="relative flex items-center gap-1.5 bg-sky-950/75 border border-sky-400/50 px-2.5 py-1 rounded-lg transition-all" title="Demir (Bina ve Ordu)">
-                    <span class="text-sky-300">⛏️</span>
+                <div id="res-pill-iron" class="hud-res bg-sky-950/70 border-sky-400/45" title="Demir (Bina ve Ordu)">
+                    <span>⛏️</span>
                     <span id="res-iron" class="text-sky-100 font-extrabold">1</span>
-                    <span id="inc-iron" class="text-[11px] font-bold text-sky-300">(+0)</span>
+                    <span id="inc-iron" class="inc text-sky-300">(+0)</span>
                 </div>
-                <div id="res-pill-armies" class="relative flex items-center gap-1.5 bg-indigo-950/70 border border-indigo-400/50 px-2.5 py-1 rounded-lg transition-all" title="Ordular (Maksimum 3)">
+                <div id="res-pill-armies" class="hud-res bg-indigo-950/70 border-indigo-400/45" title="Ordular (Maksimum 3)">
                     <span>⚔️</span>
                     <span id="res-armies" class="text-indigo-200 font-bold">1/3</span>
                 </div>
             </div>
         </div>
 
-            <!-- Orta: Aşama (Phase) Göstergesi -->
-        <div class="glass-panel rounded-xl px-3 py-1.5 pointer-events-auto hidden lg:flex items-center gap-1.5">
-            <div class="flex items-center gap-1 text-[11px] font-medium">
-                <span id="phase-step-1" class="px-2 py-0.5 rounded bg-slate-800 text-slate-400">1. Gelir</span>
-                <span class="text-slate-600">→</span>
-                <span id="phase-step-2" class="px-2 py-0.5 rounded bg-slate-800 text-slate-400">2. Duvar</span>
-                <span class="text-slate-600">→</span>
-                <span id="phase-step-3" class="px-2 py-0.5 rounded bg-slate-800 text-slate-400">3. Zar & Hareket</span>
-                <span class="text-slate-600">→</span>
-                <span id="phase-step-4" class="px-2 py-0.5 rounded bg-slate-800 text-slate-400">4. Eylem</span>
-            </div>
+        <!-- Orta: Aşama (Phase) Göstergesi -->
+        <div class="glass-panel rounded-xl px-2.5 py-1.5 pointer-events-auto hidden xl:flex items-center gap-1 text-[11px] font-medium self-start">
+            <span id="phase-step-1" class="px-2 py-0.5 rounded bg-slate-800 text-slate-400">1. Gelir</span>
+            <span class="text-slate-600">›</span>
+            <span id="phase-step-2" class="px-2 py-0.5 rounded bg-slate-800 text-slate-400">2. Duvar</span>
+            <span class="text-slate-600">›</span>
+            <span id="phase-step-3" class="px-2 py-0.5 rounded bg-slate-800 text-slate-400">3. Zar & Hareket</span>
+            <span class="text-slate-600">›</span>
+            <span id="phase-step-4" class="px-2 py-0.5 rounded bg-slate-800 text-slate-400">4. Eylem</span>
         </div>
 
-        <!-- Sağ: Tur/Süre Sayacı ve Yardımcı Butonlar -->
-        <div id="hud-camera-controls" class="glass-panel rounded-xl p-1.5 pointer-events-auto flex items-center gap-1.5">
-            <div class="flex items-center gap-2 bg-slate-900/90 border border-amber-500/30 px-2.5 py-1 rounded-lg text-xs font-bold">
-                <span class="text-amber-400" id="corner-turn-counter" title="Aktif Tur">🔄 TUR 1</span>
-                <span class="text-slate-600">|</span>
-                <span class="text-emerald-300 font-mono" id="corner-time-counter" title="Geçen Oyun Süresi">⏱️ 00:00</span>
-            </div>
-            <button id="sound-toggle-btn" onclick="toggleSoundMute()" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs text-amber-300 font-semibold" title="Ses Efektlerini Aç/Kapat">🔊</button>
-            <button onclick="zoomCamera(1.2)" class="px-2 py-1 hover:bg-slate-700/70 rounded-lg text-slate-200 font-bold" title="Yakınlaş">+</button>
-            <button onclick="zoomCamera(0.8)" class="px-2 py-1 hover:bg-slate-700/70 rounded-lg text-slate-200 font-bold" title="Uzaklaş">−</button>
-            <button onclick="resetCamera()" class="px-2 py-1 hover:bg-slate-700/70 rounded-lg text-xs text-slate-300" title="Merkezle">Merkez</button>
-            <button onclick="toggleRulesModal()" class="px-2 py-1 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 rounded-lg text-xs text-amber-300 font-semibold">📜</button>
-            <button id="hud-room-code-btn" type="button" onclick="copyMultiplayerRoomCode()" class="hidden px-2 py-1 bg-amber-950/85 hover:bg-amber-900 border border-amber-400/50 rounded-lg text-xs text-amber-200 font-bold tracking-wider transition" title="Oda kodunu kopyala (sonradan katılmak isteyenlerle paylaş)">🔑 <span id="hud-room-code-text">----</span></button>
-            <button id="multiplayer-chat-toggle" onclick="toggleMultiplayerChat()" class="hidden px-2 py-1 bg-indigo-700/80 hover:bg-indigo-600 rounded-lg text-xs text-white font-semibold" title="Oda sohbeti">💬</button>
-            <button id="game-settings-toggle" onclick="openGameSettings()" class="px-2 py-1 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs text-slate-300" title="Ayarlar">⚙️</button>
+        <!-- Sağ: Süre ve araçlar (tek sıra, ikon düğmeler) -->
+        <div id="hud-camera-controls" class="glass-panel rounded-xl p-1 pointer-events-auto flex items-center gap-1 self-start ml-auto">
+            <span class="hidden" id="corner-turn-counter" title="Aktif Tur">🔄 TUR 1</span>
+            <span class="px-2 text-xs font-bold text-emerald-300 font-mono" id="corner-time-counter" title="Geçen Oyun Süresi">⏱️ 00:00</span>
+            <button id="hud-room-code-btn" type="button" onclick="copyMultiplayerRoomCode()" class="hidden hud-icon-btn !text-amber-200 !border-amber-400/50 tracking-wider" title="Oda kodunu kopyala (sonradan katılmak isteyenlerle paylaş)">🔑 <span id="hud-room-code-text" class="text-[11px]">----</span></button>
+            <button id="multiplayer-chat-toggle" onclick="toggleMultiplayerChat()" class="hidden hud-icon-btn !bg-indigo-700/80" title="Oda sohbeti">💬</button>
+            <button id="sound-toggle-btn" onclick="toggleSoundMute()" class="hud-icon-btn" title="Ses Efektlerini Aç/Kapat">🔊</button>
+            <button onclick="toggleRulesModal()" class="hud-icon-btn" title="Kural Kitapçığı">📜</button>
+            <button id="game-settings-toggle" onclick="openGameSettings()" class="hud-icon-btn" title="Ayarlar">⚙️</button>
+        </div>
+
+        <!-- Harita yakınlaştırma (sağ kenarda, dikey) -->
+        <div id="map-zoom-controls" class="fixed right-2.5 top-1/2 -translate-y-1/2 z-20 pointer-events-auto flex flex-col gap-1 p-1 rounded-xl border border-amber-500/25 bg-slate-900/85 shadow-xl">
+            <button onclick="zoomCamera(1.2)" class="hud-icon-btn" title="Yakınlaş">+</button>
+            <button onclick="zoomCamera(0.8)" class="hud-icon-btn" title="Uzaklaş">−</button>
+            <button onclick="resetCamera()" class="hud-icon-btn" title="Haritayı Ortala">⌖</button>
         </div>
     </div>
 
@@ -401,14 +428,14 @@
     </div>
 
     <!-- SOL PANEL: KÜÇÜLTÜLÜP BÜYÜTÜLEBİLİR KRALLIKLAR VE OYUN GÜNLÜĞÜ PENCERELERİ -->
-    <div id="left-sidebar" class="hidden absolute top-16 left-2.5 z-20 w-56 sm:w-64 pointer-events-none flex flex-col gap-2 max-h-[calc(100vh-140px)]">
+    <div id="left-sidebar" class="hidden absolute left-2.5 z-20 w-56 sm:w-60 pointer-events-none flex flex-col gap-2">
         <!-- Oyuncu Sıralaması Penceresi -->
         <div class="glass-panel rounded-xl p-2.5 pointer-events-auto transition-all duration-200">
             <button onclick="toggleWindowPanel('players-window-body', 'players-win-icon')" class="window-toggle-btn w-full text-xs font-bold uppercase tracking-wider text-amber-400 flex justify-between items-center hover:text-amber-300">
                 <span class="flex items-center gap-1.5">👑 Krallıklar</span>
                 <span id="players-win-icon" class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px] leading-none">−</span>
             </button>
-            <div id="players-window-body" class="mt-2 space-y-1 text-xs max-h-48 overflow-y-auto pr-1">
+            <div id="players-window-body" class="mt-2 space-y-1 text-xs max-h-56 overflow-y-auto pr-1">
                 <div id="players-status-list" class="space-y-1"></div>
                 <div id="spectators-status-section" class="hidden mt-2 pt-2 border-t border-slate-800/90 space-y-1">
                     <div class="text-[10px] font-bold uppercase tracking-wider text-sky-300 flex items-center justify-between">
@@ -426,25 +453,25 @@
                 <span class="flex items-center gap-1.5">📜 Oyun Günlüğü</span>
                 <span id="log-win-icon" class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px] leading-none">−</span>
             </button>
-            <div id="log-window-body" class="mt-2 flex flex-col max-h-44">
-                <div id="game-log" class="flex-1 overflow-y-auto space-y-1 text-[11px] text-slate-300 pr-1 max-h-40"></div>
+            <div id="log-window-body" class="mt-2 flex flex-col max-h-36">
+                <div id="game-log" class="flex-1 overflow-y-auto space-y-1 text-[11px] text-slate-300 pr-1 max-h-32"></div>
             </div>
         </div>
     </div>
 
     <!-- ALT EYLEM PANELİ (KOMPAKT & DARALTILMIŞ AKSİYON KONTROLLERİ) -->
-    <div id="bottom-action-bar" class="hidden absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 w-[96%] max-w-3xl pointer-events-none flex flex-col items-center gap-1.5">
+    <div id="bottom-action-bar" class="hidden absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 w-[96%] max-w-4xl pointer-events-none flex flex-col items-center gap-1.5">
         <!-- Kalıcı Hızlı Ordu Seçim Çubuğu -->
         <div id="army-quick-bar" class="hidden glass-panel rounded-xl px-2.5 py-1.5 pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 border border-amber-500/35 shadow-lg"></div>
-        <div id="bottom-action-bar-card" class="w-full glass-panel rounded-xl px-3.5 py-2.5 pointer-events-auto flex flex-col sm:flex-row items-center justify-between gap-2 transition-all duration-300">
+        <div id="bottom-action-bar-card" class="w-full glass-panel rounded-xl px-3.5 py-2.5 pointer-events-auto flex flex-col md:flex-row items-center justify-between gap-2 md:gap-3 transition-all duration-300">
             <!-- Durum & Yönerge (Kompakt) -->
-            <div class="flex-1 min-w-0 text-center sm:text-left">
+            <div class="flex-1 min-w-0 md:min-w-[200px] w-full md:w-auto text-center md:text-left">
                 <div id="action-title" class="text-xs sm:text-sm font-bold text-amber-400 truncate">Kurulum Aşaması</div>
-                <div id="action-subtitle" class="text-[11px] text-slate-300 truncate">Haritadaki parlayan Şehir Kurma Noktalarından birini seçin.</div>
+                <div id="action-subtitle" class="text-[11px] text-slate-400 line-clamp-1 md:line-clamp-2">Haritadaki parlayan Şehir Kurma Noktalarından birini seçin.</div>
             </div>
 
             <!-- Dinamik Aksiyon Butonları -->
-            <div id="action-buttons" class="flex flex-wrap items-center justify-center sm:justify-end gap-1.5 shrink-0"></div>
+            <div id="action-buttons" class="flex flex-wrap items-center justify-center md:justify-end gap-1.5 md:max-w-[62%]"></div>
         </div>
     </div>
 
@@ -507,15 +534,11 @@
         <!-- Sol Kurulum Paneli -->
         <div class="glass-panel rounded-2xl p-4 sm:p-6 w-full md:w-[420px] border border-amber-500/40 max-h-[94vh] overflow-y-auto pointer-events-auto flex flex-col justify-between shadow-2xl">
             <div>
-                <div class="flex items-center justify-between mb-3">
-                    <span class="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-400 text-[10px] font-bold">KURAL KİTAPÇIĞI v2</span>
-                    <span class="text-[11px] text-emerald-400 font-semibold flex items-center gap-1">👁️ Canlı Harita Önizleme Aktif</span>
-                </div>
-                <div class="flex items-center gap-3 mt-1 mb-0.5">
+                <div class="flex items-center gap-3 mb-0.5">
                     <div id="setup-brand-emblem" class="shrink-0 w-11 h-11 rounded-xl bg-slate-950/90 border border-amber-400/50 p-1 shadow flex items-center justify-center"></div>
                     <h1 class="text-2xl sm:text-3xl font-bold text-amber-400 font-medieval tracking-wide">WALLS OF DOMINION</h1>
                 </div>
-                <p class="text-xs text-slate-400 mt-0.5 mb-4">Sağdaki haritayı fare/dokunmatik ile inceleyebilir, sayıları değiştirip yeni harita üretebilirsiniz.</p>
+                <p class="text-xs text-slate-400 mt-1 mb-4">Krallıklarını hazırla, haritayı seç ve zarı at.</p>
                 <div id="multiplayer-setup-notice" class="hidden text-xs font-semibold rounded-lg px-3 py-2 mb-3 border"></div>
 
                 <!-- Oyuncu Sayısı & Harita Büyüklüğü -->
@@ -541,10 +564,17 @@
                     </div>
                 </div>
 
-                <!-- Özel Nokta (POI) ve Arazi Sayıları -->
-                <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-3 mb-4 space-y-2.5">
-                    <div class="flex items-center justify-between">
-                        <span class="text-xs font-bold text-amber-400 uppercase tracking-wider">🗺️ Harita İçeriği Ayarları</span>
+                <!-- Özel Nokta (POI) ve Arazi Sayıları — varsayılan olarak kapalı (gelişmiş) -->
+                <details id="setup-map-details" class="group bg-slate-900/90 border border-slate-800 rounded-xl mb-4 [&_summary::-webkit-details-marker]:hidden">
+                    <summary class="flex items-center justify-between gap-2 px-3 py-2.5 cursor-pointer select-none list-none">
+                        <span class="text-xs font-bold text-amber-400 uppercase tracking-wider">🗺️ Harita Ayarları</span>
+                        <span class="flex items-center gap-2">
+                            <span class="text-[10px] text-slate-500 font-semibold group-open:hidden">Şehir, kaynak, şans hücreleri…</span>
+                            <span class="text-slate-400 text-xs transition-transform group-open:rotate-180">▾</span>
+                        </span>
+                    </summary>
+                    <div class="px-3 pb-3 space-y-2.5">
+                    <div class="flex items-center justify-end">
                         <button onclick="regeneratePreviewMap()" class="px-2.5 py-1 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 rounded-lg text-[11px] text-amber-300 font-bold transition">
                             🔄 Yeni Harita Üret
                         </button>
@@ -602,18 +632,19 @@
 
                     <!-- Harita Özet İstatistiği -->
                     <div id="setup-map-stats" class="text-[11px] text-slate-400 pt-1 border-t border-slate-800 flex flex-wrap gap-x-3 gap-y-1"></div>
-                </div>
+                    </div>
+                </details>
 
                 <!-- Krallık İsimleri -->
                 <div class="mb-4">
-                    <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-300 mb-1.5">Krallık İsimleri ve Sancakları</label>
-                    <div id="setup-players-container" class="space-y-1.5 max-h-36 overflow-y-auto pr-1"></div>
+                    <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-300 mb-1.5">Krallıklar <span class="normal-case tracking-normal font-medium text-slate-500">— avatarı düzenlemek için 🎭</span></label>
+                    <div id="setup-players-container" class="space-y-1.5 max-h-[340px] overflow-y-auto pr-1"></div>
                 </div>
             </div>
 
             <div class="space-y-2 pt-2 border-t border-slate-800">
                 <button onclick="initiateDiceOrderScreen()" class="w-full gold-btn text-white font-bold py-3 px-5 rounded-xl text-sm sm:text-base tracking-wide">
-                    🎲 Bu Haritayla Oyunu Başlat (Sıra Zarı At)
+                    🎲 Oyunu Başlat <span class="font-semibold opacity-80 text-xs">· sıra zarı at</span>
                 </button>
                 <a href="index.html" class="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold bg-indigo-950/90 hover:bg-indigo-900 text-indigo-300 border border-indigo-500/40 transition shadow-lg">
                     🌐 Çevrimiçi Oda Kur / Kodla Katıl
@@ -624,11 +655,11 @@
         <!-- Sağ Üst Önizleme Kontrol Rozeti -->
         <div class="hidden md:flex flex-col items-end justify-between pointer-events-none flex-1">
             <div class="glass-panel rounded-xl px-4 py-2.5 pointer-events-auto flex items-center gap-3">
-                <span class="text-xs text-slate-200 font-medium">🔍 Haritayı sürükleyip yakınlaştırarak inceleyebilirsiniz</span>
-                <button onclick="zoomCamera(1.2)" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs text-white font-bold">+</button>
-                <button onclick="zoomCamera(0.8)" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs text-white font-bold">−</button>
-                <button onclick="resetCamera()" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 rounded text-xs text-amber-300 font-semibold">Merkezle</button>
-                <button onclick="regeneratePreviewMap()" class="px-3 py-1 gold-btn rounded text-xs text-white font-bold">🔄 Haritayı Yenile</button>
+                <span class="text-[11px] text-slate-400 font-medium hidden lg:inline">Haritayı sürükle & yakınlaştır</span>
+                <button onclick="zoomCamera(1.2)" class="hud-icon-btn" title="Yakınlaş">+</button>
+                <button onclick="zoomCamera(0.8)" class="hud-icon-btn" title="Uzaklaş">−</button>
+                <button onclick="resetCamera()" class="hud-icon-btn" title="Haritayı Ortala">⌖</button>
+                <button onclick="regeneratePreviewMap()" class="px-3 py-1.5 gold-btn rounded-lg text-xs text-white font-bold">🔄 Yeni Harita</button>
             </div>
 
             <!-- Lejant -->
@@ -661,7 +692,7 @@
 
     <!-- AVATAR DÜZENLEYİCİ MODALI (YEREL KURULUM İÇİN) -->
     <div id="avatar-editor-modal" class="hidden fixed inset-0 z-[55] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md">
-        <div class="glass-panel rounded-2xl p-5 max-w-lg w-full border border-amber-500/50 max-h-[90vh] overflow-y-auto space-y-3.5">
+        <div data-wav-scroll class="glass-panel rounded-2xl p-5 max-w-2xl w-full border border-amber-500/50 max-h-[92vh] overflow-y-auto space-y-3.5">
             <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
                 <div>
                     <div class="text-[10px] font-bold uppercase tracking-wider text-amber-400">HÜKÜMDAR PORTRE ATÖLYESİ</div>
@@ -670,7 +701,7 @@
                 <button type="button" onclick="closeSetupAvatarEditor()" class="text-slate-400 hover:text-white text-lg">✕</button>
             </div>
             <div class="bg-slate-950/90 border border-amber-500/35 rounded-2xl p-3 flex items-center gap-3.5">
-                <div id="avatar-editor-preview" class="shrink-0 w-20 h-20 rounded-full flex items-center justify-center"></div>
+                <div id="avatar-editor-preview" class="shrink-0 w-[92px] h-[92px] rounded-full flex items-center justify-center"></div>
                 <div class="flex-1 min-w-0 space-y-2">
                     <div>
                         <label class="block text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-1">HÜKÜMDAR / KRALLIK ADI</label>
@@ -1001,6 +1032,7 @@
         </div>
     </div>
 
+    <script src="avatar.js?v=3"></script>
     <script>
         // =========================================================================
         // 1. TEMEL VERİ YAPILARI, KENAR (EDGE) SİSTEMİ VE OYUN SABİTLERİ
@@ -1290,327 +1322,8 @@
             </svg>`;
         }
 
-        const AVATAR_SKIN_TONES = {
-            fair: { label: 'Açık Ten', fill: '#e8c5a8', shade: '#cca07e' },
-            sand: { label: 'Kum', fill: '#c7a17a', shade: '#a88159' },
-            warm: { label: 'Buğday', fill: '#a97d56', shade: '#875f3c' },
-            bronze: { label: 'Bronz', fill: '#7c583c', shade: '#5c3e27' },
-            deep: { label: 'Koyu', fill: '#5a3822', shade: '#3e2414' }
-        };
-
-        const AVATAR_BODY_TYPES = {
-            slim: 'Zayıf',
-            standard: 'Standart',
-            muscular: 'Kaslı',
-            stout: 'Göbekli'
-        };
-
-        const AVATAR_HEADGEAR = {
-            short: 'Kısa Kesim',
-            wavy: 'Dalgalı',
-            braided: 'Örgülü',
-            messy: 'Dağınık',
-            bald: 'Karizmatik Kel',
-            crown: 'Altın Taç',
-            tiara: 'Kraliçe Tacı',
-            jester_cap: 'Çıngıraklı Şapka',
-            knight_helm: 'Şövalye Miğferi',
-            wizard_hat: 'Büyücü Şapkası',
-            hood: 'Haydut Kapüşonu',
-            iron_cap: 'Demir Başlık'
-        };
-
-        const AVATAR_HAIR_COLORS = {
-            raven: { label: 'Kuzguni Siyah', hex: '#1e293b' },
-            dark_brown: { label: 'Koyu Kahve', hex: '#3b2416' },
-            chestnut: { label: 'Kestane', hex: '#6e3818' },
-            copper: { label: 'Bakır Turuncu', hex: '#d97706' },
-            crimson: { label: 'Kızıl', hex: '#991b1b' },
-            silver: { label: 'Gümüş Gri', hex: '#94a3b8' }
-        };
-
-        const AVATAR_EYES = {
-            sharp: 'Keskin Bakış',
-            happy: 'Gülen Göz',
-            stern: 'Sert Bakış',
-            weary: 'Yorgun Bakış',
-            monocle: 'Altın Monokl',
-            eyepatch: 'Göz Bandı',
-            scar: 'Yara İzi',
-            face_paint: 'Yüz Boyası',
-            shackles: 'Demir Zincir'
-        };
-
-        const AVATAR_FACIAL = {
-            smile: 'Özgüvenli Gülüş',
-            smirk: 'Kurnaz Sırıtış',
-            serious: 'Ciddi Hükümdar',
-            mustache: 'Klasik Bıyık',
-            king_beard: 'Kral Sakalı',
-            long_beard: 'Uzun Sakal',
-            goatee: 'Sivri Sakal'
-        };
-
-        const AVATAR_OUTFITS = {
-            tattered: 'Yırtık Kıyafet',
-            royal_cloak: 'Kraliyet Kaftanı',
-            harlequin: 'Baklava Kostüm',
-            plate_armor: 'Plaka Zırh',
-            chainmail: 'Zincir Zırh',
-            mage_robe: 'Büyücü Cübbesi',
-            rogue_leather: 'Haydut Derisi',
-            noble_cape: 'Asil Pelerin'
-        };
-
-        const AVATAR_OUTFIT_COLORS = {
-            slate: { label: 'Gece Laciverti', fill: '#1e293b', dark: '#0f172a' },
-            charcoal: { label: 'Koyu Kül', fill: '#334155', dark: '#1e293b' },
-            burgundy: { label: 'Bordo', fill: '#7f1d1d', dark: '#450a0a' },
-            navy: { label: 'Kraliyet Mavisi', fill: '#1e3a8a', dark: '#172554' },
-            emerald: { label: 'Zümrüt Yeşili', fill: '#065f46', dark: '#022c22' },
-            purple: { label: 'Mistik Mor', fill: '#581c87', dark: '#2e1065' }
-        };
-
-        const AVATAR_DEFAULT_SLOTS = [
-            { skin: 'warm', bodyType: 'standard', headgear: 'crown', hairColor: 'copper', eyes: 'monocle', facial: 'mustache', outfit: 'royal_cloak', outfitColor: 'emerald' },
-            { skin: 'fair', bodyType: 'muscular', headgear: 'knight_helm', hairColor: 'raven', eyes: 'scar', facial: 'serious', outfit: 'plate_armor', outfitColor: 'navy' },
-            { skin: 'fair', bodyType: 'slim', headgear: 'jester_cap', hairColor: 'copper', eyes: 'face_paint', facial: 'smirk', outfit: 'harlequin', outfitColor: 'purple' },
-            { skin: 'sand', bodyType: 'slim', headgear: 'messy', hairColor: 'dark_brown', eyes: 'shackles', facial: 'serious', outfit: 'tattered', outfitColor: 'charcoal' },
-            { skin: 'fair', bodyType: 'standard', headgear: 'wizard_hat', hairColor: 'silver', eyes: 'sharp', facial: 'long_beard', outfit: 'mage_robe', outfitColor: 'purple' },
-            { skin: 'bronze', bodyType: 'muscular', headgear: 'hood', hairColor: 'raven', eyes: 'eyepatch', facial: 'goatee', outfit: 'rogue_leather', outfitColor: 'burgundy' }
-        ];
-
-        function getDefaultAvatar(slotIndex = 0) {
-            return { ...AVATAR_DEFAULT_SLOTS[Math.abs(slotIndex) % AVATAR_DEFAULT_SLOTS.length] };
-        }
-
-        function sanitizeAvatar(raw, slotIndex = 0) {
-            const fallback = getDefaultAvatar(slotIndex);
-            if (!raw || typeof raw !== 'object') return fallback;
-            const pick = (val, dict, def) => (typeof val === 'string' && Object.prototype.hasOwnProperty.call(dict, val) ? val : def);
-            return {
-                skin: pick(raw.skin, AVATAR_SKIN_TONES, fallback.skin),
-                bodyType: pick(raw.bodyType, AVATAR_BODY_TYPES, fallback.bodyType),
-                headgear: pick(raw.headgear, AVATAR_HEADGEAR, fallback.headgear),
-                hairColor: pick(raw.hairColor, AVATAR_HAIR_COLORS, fallback.hairColor),
-                eyes: pick(raw.eyes, AVATAR_EYES, fallback.eyes),
-                facial: pick(raw.facial, AVATAR_FACIAL, fallback.facial),
-                outfit: pick(raw.outfit, AVATAR_OUTFITS, fallback.outfit),
-                outfitColor: pick(raw.outfitColor, AVATAR_OUTFIT_COLORS, fallback.outfitColor)
-            };
-        }
-
-        function randomizeAvatar() {
-            const pickKey = obj => {
-                const keys = Object.keys(obj);
-                return keys[Math.floor(Math.random() * keys.length)];
-            };
-            return {
-                skin: pickKey(AVATAR_SKIN_TONES),
-                bodyType: pickKey(AVATAR_BODY_TYPES),
-                headgear: pickKey(AVATAR_HEADGEAR),
-                hairColor: pickKey(AVATAR_HAIR_COLORS),
-                eyes: pickKey(AVATAR_EYES),
-                facial: pickKey(AVATAR_FACIAL),
-                outfit: pickKey(AVATAR_OUTFITS),
-                outfitColor: pickKey(AVATAR_OUTFIT_COLORS)
-            };
-        }
-
-        function renderAvatarSvg(rawAvatar, size = 40, accentColor = '#f59e0b') {
-            const av = sanitizeAvatar(rawAvatar, 0);
-            const skin = AVATAR_SKIN_TONES[av.skin] || AVATAR_SKIN_TONES.warm;
-            const hairC = (AVATAR_HAIR_COLORS[av.hairColor] || AVATAR_HAIR_COLORS.copper).hex;
-            const oc = AVATAR_OUTFIT_COLORS[av.outfitColor] || AVATAR_OUTFIT_COLORS.emerald;
-            const accent = /^#[0-9a-fA-F]{3,8}$/.test(String(accentColor || '')) ? accentColor : '#f59e0b';
-            const uid = 'av_' + Math.random().toString(36).slice(2, 8);
-
-            const bodyWidth = { slim: 18, standard: 22, muscular: 25, stout: 27 }[av.bodyType] || 22;
-            const shoulderL = 32 - bodyWidth;
-            const shoulderR = 32 + bodyWidth;
-            const shoulderY = av.bodyType === 'muscular' ? 42 : (av.bodyType === 'stout' ? 43 : 44);
-
-            let outfitSvg = '';
-            if (av.outfit === 'tattered') {
-                outfitSvg = `
-                    <path d="M${shoulderL} 64 L${shoulderL + 3} ${shoulderY + 2} L23 ${shoulderY} L28 48 L32 45 L36 49 L41 ${shoulderY} L${shoulderR - 3} ${shoulderY + 2} L${shoulderR} 64 Z" fill="${oc.fill}" stroke="${oc.dark}" stroke-width="1.2"/>
-                    <path d="M21 47 L29 61 M42 48 L34 62 M24 55 L39 51" stroke="${oc.dark}" stroke-width="1.6" stroke-linecap="round"/>
-                    <path d="M${shoulderL + 5} ${shoulderY + 3} L${shoulderR - 9} 60" stroke="#92400e" stroke-width="2.2" stroke-dasharray="3 2"/>
-                    <rect x="26" y="49" width="6" height="5" rx="0.8" fill="${oc.dark}" stroke="#78716c" stroke-width="0.6" transform="rotate(-10 29 51)"/>`;
-            } else if (av.outfit === 'harlequin') {
-                outfitSvg = `
-                    <path d="M${shoulderL} 64 C${shoulderL + 1} 47 21 ${shoulderY} 32 ${shoulderY} L32 64 Z" fill="${oc.fill}"/>
-                    <path d="M${shoulderR} 64 C${shoulderR - 1} 47 43 ${shoulderY} 32 ${shoulderY} L32 64 Z" fill="${accent}"/>
-                    <path d="M19 46 L24 52 L29 46 L35 52 L40 46 L45 52" fill="none" stroke="#fef08a" stroke-width="1.8" stroke-linejoin="round"/>
-                    <circle cx="24" cy="53.5" r="1.4" fill="#fbbf24"/><circle cx="35" cy="53.5" r="1.4" fill="#fbbf24"/><circle cx="45" cy="53" r="1.4" fill="#fbbf24"/>`;
-            } else if (av.outfit === 'plate_armor') {
-                outfitSvg = `
-                    <path d="M${shoulderL - 1} 64 C${shoulderL + 1} 46 20 ${shoulderY - 1} 32 ${shoulderY - 1} C44 ${shoulderY - 1} ${shoulderR - 1} 46 ${shoulderR + 1} 64 Z" fill="#64748b" stroke="#e2e8f0" stroke-width="1.3"/>
-                    <path d="M32 43 V64 M18 50 Q32 55 46 50" stroke="#cbd5e1" stroke-width="1.3" fill="none"/>
-                    <circle cx="${shoulderL + 6}" cy="49" r="2.2" fill="${accent}"/><circle cx="${shoulderR - 6}" cy="49" r="2.2" fill="${accent}"/>`;
-            } else if (av.outfit === 'chainmail') {
-                outfitSvg = `
-                    <path d="M${shoulderL} 64 C${shoulderL + 2} 47 21 ${shoulderY} 32 ${shoulderY} C43 ${shoulderY} ${shoulderR - 2} 47 ${shoulderR} 64 Z" fill="${oc.fill}" stroke="#94a3b8" stroke-width="1.2"/>
-                    <path d="M16 49 H48 M14 54 H50 M13 59 H51" stroke="#cbd5e1" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="2 2"/>
-                    <path d="M22 45 Q32 51 42 45" fill="none" stroke="${accent}" stroke-width="2"/>`;
-            } else if (av.outfit === 'mage_robe') {
-                outfitSvg = `
-                    <path d="M${shoulderL} 64 C${shoulderL + 2} 46 21 ${shoulderY} 32 ${shoulderY} C43 ${shoulderY} ${shoulderR - 2} 46 ${shoulderR} 64 Z" fill="${oc.fill}" stroke="#fbbf24" stroke-width="1.3"/>
-                    <path d="M24 44 L32 62 L40 44" fill="${oc.dark}" stroke="#fbbf24" stroke-width="1"/>
-                    <circle cx="32" cy="53" r="2" fill="${accent}"/>`;
-            } else if (av.outfit === 'rogue_leather') {
-                outfitSvg = `
-                    <path d="M${shoulderL} 64 C${shoulderL + 2} 47 21 ${shoulderY} 32 ${shoulderY} C43 ${shoulderY} ${shoulderR - 2} 47 ${shoulderR} 64 Z" fill="${oc.fill}" stroke="${oc.dark}" stroke-width="1.2"/>
-                    <path d="M${shoulderL + 7} 45 L${shoulderR - 7} 62" stroke="#78350f" stroke-width="3.6"/>
-                    <rect x="29" y="51" width="6" height="4" rx="1" fill="${accent}"/>`;
-            } else if (av.outfit === 'noble_cape') {
-                outfitSvg = `
-                    <path d="M${shoulderL} 64 C${shoulderL + 2} 46 21 ${shoulderY} 32 ${shoulderY} C43 ${shoulderY} ${shoulderR - 2} 46 ${shoulderR} 64 Z" fill="${oc.fill}" stroke="#fde68a" stroke-width="1.2"/>
-                    <path d="M${shoulderL + 6} 45 Q32 53 ${shoulderR - 6} 45 L${shoulderR - 9} 64 L${shoulderL + 9} 64 Z" fill="${accent}"/>
-                    <circle cx="23" cy="48" r="2" fill="#fbbf24"/><circle cx="41" cy="48" r="2" fill="#fbbf24"/>`;
-            } else {
-                outfitSvg = `
-                    <path d="M${shoulderL} 64 C${shoulderL + 2} 46 21 ${shoulderY} 32 ${shoulderY} C43 ${shoulderY} ${shoulderR - 2} 46 ${shoulderR} 64 Z" fill="${oc.fill}" stroke="${oc.dark}" stroke-width="1.2"/>
-                    <path d="M26 44 L32 61 L38 44 Z" fill="#f8fafc"/>
-                    <path d="M30.5 46 L33.5 46 L34.5 58 L32 61 L29.5 58 Z" fill="${accent}"/>
-                    <path d="M21 45 L27 57 L24 44 M43 45 L37 57 L40 44" fill="${oc.dark}"/>
-                    <circle cx="23.5" cy="52" r="1.2" fill="#fbbf24"/><circle cx="40.5" cy="52" r="1.2" fill="#fbbf24"/>`;
-            }
-
-            let backHairSvg = '';
-            if (av.headgear === 'wavy') {
-                backHairSvg = `<path d="M17 25 Q13 38 15 50 L24 48 Z M47 25 Q51 38 49 50 L40 48 Z" fill="${hairC}"/>`;
-            } else if (av.headgear === 'braided') {
-                backHairSvg = `<rect x="14" y="30" width="4.5" height="19" rx="2" fill="${hairC}"/><rect x="45.5" y="30" width="4.5" height="19" rx="2" fill="${hairC}"/>
-                    <circle cx="16.2" cy="48" r="1.4" fill="#fbbf24"/><circle cx="47.8" cy="48" r="1.4" fill="#fbbf24"/>`;
-            } else if (av.headgear === 'messy') {
-                backHairSvg = `<path d="M15 28 L12 34 L17 36 L14 42 L21 40 Z M49 28 L52 34 L47 36 L50 42 L43 40 Z" fill="${hairC}"/>`;
-            }
-
-            const headSvg = `
-                <rect x="27" y="38" width="10" height="9" rx="3" fill="${skin.shade}"/>
-                <circle cx="19" cy="30.5" r="3.3" fill="${skin.shade}"/>
-                <circle cx="45" cy="30.5" r="3.3" fill="${skin.shade}"/>
-                <ellipse cx="32" cy="29" rx="12.8" ry="14.5" fill="${skin.fill}"/>
-            `;
-
-            let headTopSvg = '';
-            if (av.headgear === 'short') {
-                headTopSvg = `<path d="M19 25 Q21 13 32 13 Q43 13 45 25 Q38 19 32 20 Q26 19 19 25 Z" fill="${hairC}"/>`;
-            } else if (av.headgear === 'wavy') {
-                headTopSvg = `<path d="M18.5 26 Q21 13 32 13 Q43 13 45.5 26 Q38 19 32 21 Q26 19 18.5 26 Z" fill="${hairC}"/>`;
-            } else if (av.headgear === 'braided') {
-                headTopSvg = `<path d="M19 25 Q22 14 32 14 Q42 14 45 25 Q35 19 32 21 Q29 19 19 25 Z" fill="${hairC}"/>`;
-            } else if (av.headgear === 'messy') {
-                headTopSvg = `<path d="M18 26 L21 14 L27 18 L32 12 L37 18 L43 14 L46 26 Q38 20 32 22 Q26 20 18 26 Z" fill="${hairC}"/>`;
-            } else if (av.headgear === 'crown') {
-                headTopSvg = `<path d="M20 22 Q22 15 32 15 Q42 15 44 22 Q37 19 32 19 Q27 19 20 22 Z" fill="${hairC}"/>
-                    <path d="M20 18 L22 9 L27.5 14 L32 7 L36.5 14 L42 9 L44 18 Z" fill="#fbbf24" stroke="#78350f" stroke-width="1" stroke-linejoin="round"/>
-                    <circle cx="32" cy="14" r="1.4" fill="#ef4444"/><circle cx="25.5" cy="15.5" r="1" fill="#3b82f6"/><circle cx="38.5" cy="15.5" r="1" fill="#10b981"/>`;
-            } else if (av.headgear === 'tiara') {
-                headTopSvg = `<path d="M19.5 24 Q22 14 32 14 Q42 14 44.5 24 Q37 19 32 20 Q27 19 19.5 24 Z" fill="${hairC}"/>
-                    <path d="M22 17 L25 11 L29 14 L32 8 L35 14 L39 11 L42 17 Z" fill="#fde68a" stroke="#b45309" stroke-width="0.9"/>
-                    <circle cx="32" cy="13.5" r="1.4" fill="#ec4899"/>`;
-            } else if (av.headgear === 'jester_cap') {
-                headTopSvg = `<path d="M20 20 Q13 8 9 12 Q14 20 24 18 Q32 13 40 18 Q50 20 55 12 Q51 8 44 20 Z" fill="${oc.fill}" stroke="#fbbf24" stroke-width="1"/>
-                    <path d="M24 18 Q32 10 40 18 L32 16 Z" fill="${accent}"/>
-                    <circle cx="9.5" cy="12.5" r="2.2" fill="#fde047"/><circle cx="54.5" cy="12.5" r="2.2" fill="#fde047"/>`;
-            } else if (av.headgear === 'knight_helm') {
-                headTopSvg = `<path d="M18.5 26 C18.5 12 24 9 32 9 C40 9 45.5 12 45.5 26 L42 24 C40 18 36 17 32 17 C28 17 24 18 22 24 Z" fill="#94a3b8" stroke="#1e293b" stroke-width="1.1"/>
-                    <path d="M30 9 L32 5 L34 9" fill="${accent}"/><rect x="30.5" y="12" width="3" height="11" rx="1" fill="#cbd5e1"/>`;
-            } else if (av.headgear === 'wizard_hat') {
-                headTopSvg = `<path d="M20 23 Q23 16 32 16 Q41 16 44 23 Z" fill="${hairC}"/>
-                    <path d="M12 19 Q32 22 52 19 Q42 16 39 15 L33 3 L25 15 Q19 16 12 19 Z" fill="#312e81" stroke="#c084fc" stroke-width="1.1" stroke-linejoin="round"/>
-                    <path d="M21 17 Q32 19 43 17" stroke="#fbbf24" stroke-width="2" fill="none"/>`;
-            } else if (av.headgear === 'hood') {
-                headTopSvg = `<path d="M16 32 C16 14 23 10 32 10 C41 10 48 14 48 32 L44 25 C41 19 37 17 32 17 C27 17 23 19 20 25 Z" fill="${oc.dark}" stroke="${accent}" stroke-width="1.1"/>`;
-            } else if (av.headgear === 'iron_cap') {
-                headTopSvg = `<path d="M19 22 C19 12 25 11 32 11 C39 11 45 12 45 22 Z" fill="#64748b" stroke="#0f172a" stroke-width="1.1"/>
-                    <path d="M18 21 H46" stroke="#cbd5e1" stroke-width="2"/>`;
-            }
-
-            let eyesSvg = `<circle cx="26.5" cy="29" r="1.9" fill="#0f172a"/><circle cx="37.5" cy="29" r="1.9" fill="#0f172a"/>
-                <circle cx="27.1" cy="28.3" r="0.6" fill="#ffffff"/><circle cx="38.1" cy="28.3" r="0.6" fill="#ffffff"/>`;
-            if (av.eyes === 'happy') {
-                eyesSvg += `<path d="M23.5 25.5 Q26.5 23.5 29.5 25.5 M34.5 25.5 Q37.5 23.5 40.5 25.5" stroke="#1e293b" stroke-width="1.4" fill="none" stroke-linecap="round"/>`;
-            } else if (av.eyes === 'stern') {
-                eyesSvg += `<path d="M23 26.5 H29.5 M34.5 26.5 H41" stroke="#1e293b" stroke-width="1.7" stroke-linecap="round"/>`;
-            } else if (av.eyes === 'weary') {
-                eyesSvg += `<path d="M23 27 L29.5 25 M41 27 L34.5 25" stroke="#1e293b" stroke-width="1.4" stroke-linecap="round"/>`;
-            } else {
-                eyesSvg += `<path d="M23 25.5 L29.5 27 M41 25.5 L34.5 27" stroke="#1e293b" stroke-width="1.5" stroke-linecap="round"/>`;
-            }
-
-            if (av.eyes === 'monocle') {
-                eyesSvg += `<circle cx="37.5" cy="29" r="4.3" fill="#fef08a" fill-opacity="0.16" stroke="#fbbf24" stroke-width="1.5"/>
-                    <path d="M41.5 31 Q42.5 39 39.5 46" stroke="#fbbf24" stroke-width="1" stroke-dasharray="1.5 1.5" fill="none"/>`;
-            } else if (av.eyes === 'eyepatch') {
-                eyesSvg += `<line x1="19.5" y1="24" x2="44" y2="33" stroke="#0f172a" stroke-width="1.4"/>
-                    <path d="M22.5 26.5 H30.5 V30.5 C30.5 33 22.5 33 22.5 30.5 Z" fill="#0f172a" stroke="#475569" stroke-width="0.7"/>`;
-            } else if (av.eyes === 'scar') {
-                eyesSvg += `<path d="M35.5 23 L40.5 34" stroke="#991b1b" stroke-width="1.5" stroke-linecap="round"/>
-                    <path d="M36 27 L38.5 26 M37.5 30.5 L40 29.5" stroke="#991b1b" stroke-width="1"/>`;
-            } else if (av.eyes === 'face_paint') {
-                eyesSvg += `<polygon points="26.5,24 28.5,26.5 26.5,28 24.5,26.5" fill="${accent}" fill-opacity="0.75"/>
-                    <polygon points="37.5,24 39.5,26.5 37.5,28 35.5,26.5" fill="${accent}" fill-opacity="0.75"/>
-                    <path d="M22.5 33 L26.5 31 L25 35 Z M41.5 33 L37.5 31 L39 35 Z" fill="#dc2626" fill-opacity="0.8"/>`;
-            } else if (av.eyes === 'shackles') {
-                eyesSvg += `<rect x="25.5" y="40.5" width="13" height="3.8" rx="1.2" fill="#475569" stroke="#cbd5e1" stroke-width="0.8"/>
-                    <ellipse cx="29" cy="47.5" rx="2.3" ry="1.5" fill="none" stroke="#94a3b8" stroke-width="1.3"/>
-                    <ellipse cx="25.5" cy="50.5" rx="2.3" ry="1.5" fill="none" stroke="#94a3b8" stroke-width="1.3"/>
-                    <ellipse cx="35" cy="47.5" rx="2.3" ry="1.5" fill="none" stroke="#94a3b8" stroke-width="1.3"/>`;
-            }
-
-            let facialSvg = '';
-            if (av.facial === 'smile') {
-                facialSvg = `<path d="M27.5 35.5 Q32 39 36.5 35.5" stroke="#450a0a" stroke-width="1.6" fill="none" stroke-linecap="round"/>`;
-            } else if (av.facial === 'smirk') {
-                facialSvg = `<path d="M27.5 36 Q33 38.5 38 34.2" stroke="#450a0a" stroke-width="1.6" fill="none" stroke-linecap="round"/>`;
-            } else if (av.facial === 'mustache') {
-                facialSvg = `<path d="M23 35.2 Q28 31.8 32 34.8 Q36 31.8 41 35.2 Q36 37.5 32 35.6 Q28 37.5 23 35.2 Z" fill="${hairC}"/>
-                    <path d="M29 37.5 Q32 39 35 37.5" stroke="#450a0a" stroke-width="1.2" fill="none"/>`;
-            } else if (av.facial === 'king_beard') {
-                facialSvg = `<path d="M19.5 31 Q20 45 32 47 Q44 45 44.5 31 Q41 36 32 36 Q23 36 19.5 31 Z" fill="${hairC}"/>
-                    <path d="M25 35 Q32 33 39 35" stroke="#ffffff" stroke-opacity="0.25" stroke-width="1" fill="none"/>`;
-            } else if (av.facial === 'long_beard') {
-                facialSvg = `<path d="M20 32 Q22 51 32 54 Q42 51 44 32 Q38 36 32 36 Q26 36 20 32 Z" fill="${hairC}"/>`;
-            } else if (av.facial === 'goatee') {
-                facialSvg = `<path d="M27 38 L32 46 L37 38 Q32 40 27 38 Z" fill="${hairC}"/>
-                    <line x1="28.5" y1="36.2" x2="35.5" y2="36.2" stroke="#450a0a" stroke-width="1.4" stroke-linecap="round"/>`;
-            } else {
-                facialSvg = `<line x1="28" y1="36.2" x2="36" y2="36.2" stroke="#450a0a" stroke-width="1.5" stroke-linecap="round"/>`;
-            }
-
-            return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" class="shrink-0 rounded-full overflow-hidden" aria-hidden="true">
-                <defs>
-                    <radialGradient id="${uid}_bg" cx="50%" cy="35%" r="70%">
-                        <stop offset="0%" stop-color="#4c1d95"/>
-                        <stop offset="55%" stop-color="#1e1b4b"/>
-                        <stop offset="100%" stop-color="#090d16"/>
-                    </radialGradient>
-                    <linearGradient id="${uid}_gold" x1="0" y1="0" x2="1" y2="1">
-                        <stop offset="0%" stop-color="#fef08a"/>
-                        <stop offset="50%" stop-color="#f59e0b"/>
-                        <stop offset="100%" stop-color="#b45309"/>
-                    </linearGradient>
-                    <clipPath id="${uid}_clip"><circle cx="32" cy="32" r="29"/></clipPath>
-                </defs>
-                <circle cx="32" cy="32" r="30" fill="url(#${uid}_bg)"/>
-                <g clip-path="url(#${uid}_clip)">
-                    <path d="M6 52 V32 H10 V28 H13 V32 H16 V28 H19 V44 H45 V24 H48 V20 H52 V24 H56 V20 H59 V52 Z" fill="#0f172a" fill-opacity="0.52"/>
-                    <rect x="49" y="32" width="2" height="4" fill="#fbbf24" fill-opacity="0.35"/>
-                    <rect x="11" y="37" width="2" height="3" fill="#fbbf24" fill-opacity="0.3"/>
-                    ${backHairSvg}
-                    ${outfitSvg}
-                    ${headSvg}
-                    ${headTopSvg}
-                    ${eyesSvg}
-                    ${facialSvg}
-                </g>
-                <circle cx="32" cy="32" r="30.2" fill="none" stroke="url(#${uid}_gold)" stroke-width="2.8"/>
-                <circle cx="32" cy="32" r="28" fill="none" stroke="${accent}" stroke-opacity="0.6" stroke-width="1"/>
-            </svg>`;
-        }
+        // Avatar motoru (seçenekler, sanitizeAvatar, randomizeAvatar, renderAvatarSvg, renderWodAvatarEditor)
+        // ortak avatar.js dosyasından gelir.
 
         const WOD_ACTIVE_PROFILE_KEY = 'wod_active_profile_v2';
         const WOD_SAVED_PROFILES_KEY = 'wod_saved_profiles_v2';
@@ -1784,48 +1497,24 @@
             setupPlayerAvatars[slotIdx] = av;
 
             const prevEl = document.getElementById('avatar-editor-preview');
-            if (prevEl) prevEl.innerHTML = renderAvatarSvg(av, 80, pal.color);
+            if (prevEl) prevEl.innerHTML = renderAvatarSvg(av, 92, pal.color);
             renderSetupSavedProfilesStrip();
 
             const fieldsEl = document.getElementById('avatar-editor-fields');
             if (!fieldsEl) return;
 
-            const makeSwatchSection = (field, label, dict) => {
-                const btns = Object.entries(dict).map(([k, v]) => {
-                    const bgHex = v.fill || v.hex;
-                    const active = av[field] === k;
-                    return `<button type="button" onclick="updateSetupAvatarField('${field}', '${k}')"
-                        class="av-swatch ${active ? 'av-swatch-active' : 'opacity-80 hover:opacity-100'}"
-                        style="background:${bgHex}" title="${v.label}"></button>`;
-                }).join('');
-                return `<div>
-                    <div class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-1.5">${label}</div>
-                    <div class="flex flex-wrap items-center gap-2">${btns}</div>
-                </div>`;
-            };
-
-            const makePillSection = (field, label, dict) => {
-                const btns = Object.entries(dict).map(([k, txt]) => {
-                    const active = av[field] === k;
-                    return `<button type="button" onclick="updateSetupAvatarField('${field}', '${k}')"
-                        class="av-pill ${active ? 'av-pill-active' : ''}">${txt}</button>`;
-                }).join('');
-                return `<div>
-                    <div class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-1.5">${label}</div>
-                    <div class="flex flex-wrap gap-1.5">${btns}</div>
-                </div>`;
-            };
-
-            fieldsEl.innerHTML = [
-                makeSwatchSection('skin', 'TEN RENGİ', AVATAR_SKIN_TONES),
-                makePillSection('bodyType', 'GÖVDE TİPİ', AVATAR_BODY_TYPES),
-                makePillSection('headgear', 'SAÇ / BAŞLIK', AVATAR_HEADGEAR),
-                makeSwatchSection('hairColor', 'SAÇ / BIYIK RENGİ', AVATAR_HAIR_COLORS),
-                makePillSection('eyes', 'BAKIŞ &amp; AKSESUAR', AVATAR_EYES),
-                makePillSection('facial', 'İFADE &amp; SAKAL', AVATAR_FACIAL),
-                makePillSection('outfit', 'KIYAFET TARZI', AVATAR_OUTFITS),
-                makeSwatchSection('outfitColor', 'KIYAFET RENGİ', AVATAR_OUTFIT_COLORS)
-            ].join('');
+            renderWodAvatarEditor(fieldsEl, av, {
+                accent: pal.color,
+                onChange: (nextAv) => {
+                    if (activeAvatarEditorSlot === null) return;
+                    setupPlayerAvatars[activeAvatarEditorSlot] = sanitizeAvatar(nextAv, activeAvatarEditorSlot);
+                    if (activeAvatarEditorSlot === 0 && !multiplayerSession) {
+                        const n = setupPlayerCustomNames[0] || document.getElementById('setup-pname-0')?.value?.trim() || PLAYER_PALETTE[0].name;
+                        saveActiveLocalProfile({ name: n, color: PLAYER_PALETTE[0].color, avatar: setupPlayerAvatars[0] });
+                    }
+                    renderSetupAvatarEditor();
+                }
+            });
         }
 
         function updateSetupAvatarField(field, value) {
@@ -2064,9 +1753,7 @@
             const btn = document.getElementById('sound-toggle-btn');
             if (btn) {
                 btn.textContent = soundMuted ? '🔇' : '🔊';
-                btn.className = soundMuted
-                    ? 'px-2 py-1 bg-slate-900 hover:bg-slate-800 rounded-lg text-xs text-slate-400 font-semibold'
-                    : 'px-2 py-1 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs text-amber-300 font-semibold';
+                btn.classList.toggle('is-muted', soundMuted);
             }
             if (soundMuted) {
                 stopCombatMusic(false);
@@ -2537,7 +2224,7 @@
                             ${renderAvatarSvg(av, 32, colorHex)}
                         </button>
                         <input id="setup-pname-${i}" type="text" maxlength="22" value="${valName}" oninput="onSetupPlayerNameInput(${i})" ${multiplayerSession ? 'disabled' : ''} class="bg-transparent text-white text-xs font-medium w-full outline-none focus:text-amber-300">
-                        ${!multiplayerSession ? `<button type="button" onclick="openSetupAvatarEditor(${i})" class="shrink-0 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] text-amber-300 font-semibold">🎭</button>` : ''}
+                        ${!multiplayerSession ? `<button type="button" onclick="openSetupAvatarEditor(${i})" class="shrink-0 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 hover:border-amber-400/60 text-[10px] text-amber-300 font-semibold transition" title="Avatar ve Profili Düzenle">🎭 Avatar</button>` : ''}
                     </div>
                 `;
             }
@@ -13961,20 +13648,20 @@
                 }
             }
             if (hudLeftEl) {
-                hudLeftEl.className = `glass-panel rounded-xl px-4 py-2.5 pointer-events-auto flex flex-wrap items-center gap-3.5 transition-all duration-300 ${localIsSpectator ? 'border-sky-400/60 shadow-[0_0_18px_rgba(56,189,248,0.18)]' : (isMyTurnNow ? 'border-emerald-400/70 shadow-[0_0_20px_rgba(16,185,129,0.22)]' : 'border-slate-700/80')}`;
+                hudLeftEl.className = `glass-panel rounded-xl px-3 py-2 pointer-events-auto flex flex-wrap items-center gap-3 transition-all duration-300 ${localIsSpectator ? 'border-sky-400/60 shadow-[0_0_18px_rgba(56,189,248,0.18)]' : (isMyTurnNow ? 'border-emerald-400/70 shadow-[0_0_20px_rgba(16,185,129,0.22)]' : 'border-slate-700/80')}`;
             }
 
             const bottomBarCard = document.getElementById('bottom-action-bar-card');
             if (bottomBarCard) {
                 const isRollPrompt = isMyTurnNow && gameState === 'PHASE_3_MOVE' && !p.hasRolledThisTurn;
                 if (localIsSpectator) {
-                    bottomBarCard.className = 'w-full glass-panel rounded-xl px-3.5 py-2.5 pointer-events-auto flex flex-col sm:flex-row items-center justify-between gap-2 transition-all duration-300 border border-sky-400/60 bg-slate-950/88 shadow-[0_0_20px_rgba(56,189,248,0.16)]';
+                    bottomBarCard.className = 'w-full glass-panel rounded-xl px-3.5 py-2.5 pointer-events-auto flex flex-col md:flex-row items-center justify-between gap-2 md:gap-3 transition-all duration-300 border border-sky-400/60 bg-slate-950/88 shadow-[0_0_20px_rgba(56,189,248,0.16)]';
                 } else if (isRollPrompt) {
-                    bottomBarCard.className = 'w-full glass-panel rounded-xl px-3.5 py-2.5 pointer-events-auto flex flex-col sm:flex-row items-center justify-between gap-2 transition-all duration-300 border-2 border-amber-400 shadow-[0_0_28px_rgba(251,191,36,0.38)]';
+                    bottomBarCard.className = 'w-full glass-panel rounded-xl px-3.5 py-2.5 pointer-events-auto flex flex-col md:flex-row items-center justify-between gap-2 md:gap-3 transition-all duration-300 border-2 border-amber-400 shadow-[0_0_28px_rgba(251,191,36,0.38)]';
                 } else if (isMyTurnNow) {
-                    bottomBarCard.className = 'w-full glass-panel rounded-xl px-3.5 py-2.5 pointer-events-auto flex flex-col sm:flex-row items-center justify-between gap-2 transition-all duration-300 border-2 border-emerald-400/75 shadow-[0_0_22px_rgba(16,185,129,0.25)]';
+                    bottomBarCard.className = 'w-full glass-panel rounded-xl px-3.5 py-2.5 pointer-events-auto flex flex-col md:flex-row items-center justify-between gap-2 md:gap-3 transition-all duration-300 border-2 border-emerald-400/75 shadow-[0_0_22px_rgba(16,185,129,0.25)]';
                 } else {
-                    bottomBarCard.className = 'w-full glass-panel rounded-xl px-3.5 py-2.5 pointer-events-auto flex flex-col sm:flex-row items-center justify-between gap-2 transition-all duration-300 border border-rose-500/50 bg-slate-950/85';
+                    bottomBarCard.className = 'w-full glass-panel rounded-xl px-3.5 py-2.5 pointer-events-auto flex flex-col md:flex-row items-center justify-between gap-2 md:gap-3 transition-all duration-300 border border-rose-500/50 bg-slate-950/85';
                 }
             }
 
@@ -14444,13 +14131,13 @@
 
                 btnsEl.innerHTML = `
                     <button onclick="toggleSubMode('BUILD_WALL')" ${!canBuildWall ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg text-xs font-bold border ${subMode === 'BUILD_WALL' ? 'bg-amber-500 text-slate-950 border-white' : 'bg-slate-800 hover:bg-slate-700 text-amber-300 border-amber-500/40'} disabled:opacity-40">
-                        🧱 Duvar (2A,2O)
+                        🧱 Duvar <span class="cost-tag">🪙2 🪵2</span>
                     </button>
                     <button onclick="toggleSubMode('SHIFT_WALL_SELECT')" ${!canShiftWall ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg text-xs font-bold border ${subMode?.startsWith('SHIFT_WALL') ? 'bg-amber-500 text-slate-950 border-white' : 'bg-slate-800 hover:bg-slate-700 text-sky-300 border-sky-500/40'} disabled:opacity-40">
-                        ↔️ Kaydır (1A • ${p.wallActionsLeft}H)
+                        ↔️ Kaydır <span class="cost-tag">🪙1</span>
                     </button>
                     <button onclick="trainNewArmy()" ${!canTrainArmy ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-indigo-500/40 disabled:opacity-40">
-                        ⚔️ Ordu (${armyCost.gold}A,${armyCost.wood}O,${armyCost.iron}D${armyCost.discounted ? ' 🏷️%50' : ''})
+                        ⚔️ Ordu <span class="cost-tag">🪙${armyCost.gold} 🪵${armyCost.wood} ⛏️${armyCost.iron}${armyCost.discounted ? ' 🏷️%50' : ''}</span>
                     </button>
                     <button data-multiplayer-event="trade" onclick="openTradeModal()" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/30">
                         🤝 Ticaret
@@ -14527,7 +14214,6 @@
                         : '';
 
                     btnsEl.innerHTML = `
-                        ${armySwitchHtml}
                         ${mountainBtnHtml}
                         <button onclick="resetTurnMovement()" ${(!hasMovedAny || isPawnAnimating) ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-rose-900/80 hover:bg-rose-800 text-rose-200 border border-rose-500/40 disabled:opacity-40">
                             ↩️ Sıfırla
@@ -14553,13 +14239,13 @@
 
                 let wallAndArmyBtns = `
                     <button onclick="toggleSubMode('BUILD_WALL')" ${!canBuildWall ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg text-xs font-bold border ${subMode === 'BUILD_WALL' ? 'bg-amber-500 text-slate-950 border-white' : 'bg-slate-800 hover:bg-slate-700 text-amber-300 border-amber-500/40'} disabled:opacity-40">
-                        🧱 Duvar (2A,2O)
+                        🧱 Duvar <span class="cost-tag">🪙2 🪵2</span>
                     </button>
                     <button onclick="toggleSubMode('SHIFT_WALL_SELECT')" ${!canShiftWall ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg text-xs font-bold border ${subMode?.startsWith('SHIFT_WALL') ? 'bg-amber-500 text-slate-950 border-white' : 'bg-slate-800 hover:bg-slate-700 text-sky-300 border-sky-500/40'} disabled:opacity-40">
-                        ↔️ Kaydır (1A)
+                        ↔️ Kaydır <span class="cost-tag">🪙1</span>
                     </button>
                     <button onclick="trainNewArmy()" ${!canTrainArmy ? 'disabled' : ''} class="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-indigo-500/40 disabled:opacity-40">
-                        ⚔️ Ordu (${armyCost.gold}A,${armyCost.wood}O,${armyCost.iron}D${armyCost.discounted ? ' 🏷️%50' : ''})
+                        ⚔️ Ordu <span class="cost-tag">🪙${armyCost.gold} 🪵${armyCost.wood} ⛏️${armyCost.iron}${armyCost.discounted ? ' 🏷️%50' : ''}</span>
                     </button>
                 `;
 
@@ -14624,7 +14310,6 @@
                 });
 
                 btnsEl.innerHTML = `
-                    ${armySwitchHtml}
                     ${wallAndArmyBtns}
                     ${actionBtnHtml}
                     <button data-multiplayer-event="trade" onclick="openTradeModal()" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/30">
@@ -16683,7 +16368,7 @@
             if (target.closest('#hud-room-code-btn')) return true;
             if (target.closest('#confirm-skip-move-modal')) return true;
             if (target.closest('#rules-modal')) return true;
-            if (target.closest('#hud-camera-controls')) return true;
+            if (target.closest('#hud-camera-controls') || target.closest('#map-zoom-controls')) return true;
             if (target.closest('#army-quick-bar')) return true;
             if (isChanceRevealInProgress && target.closest('#chance-result-view')) return true;
             if (target.closest('#left-sidebar .window-toggle-btn')) return true;
@@ -19257,6 +18942,29 @@
             requestAnimationFrame(animateLoop);
             initializeMultiplayerSession();
         };
+
+        // =========================================================================
+        // SADE HUD YERLEŞİMİ: Sol paneli üst çubuğun hemen altına hizala,
+        // küçük ekranlarda yan pencereleri kapalı başlat (haritayı kapatmasın).
+        // =========================================================================
+        (function initCompactHudLayout() {
+            const hud = document.getElementById('top-hud');
+            if (!hud) return;
+            const applyHudHeight = () => {
+                if (hud.classList.contains('hidden')) return;
+                const h = Math.round(hud.getBoundingClientRect().height);
+                if (h > 0) document.documentElement.style.setProperty('--hud-h', h + 'px');
+            };
+            if (window.ResizeObserver) new ResizeObserver(applyHudHeight).observe(hud);
+            window.addEventListener('resize', applyHudHeight);
+            if (window.innerWidth < 640) {
+                [['players-window-body', 'players-win-icon'], ['log-window-body', 'log-win-icon']].forEach(([bodyId, iconId]) => {
+                    const bodyEl = document.getElementById(bodyId);
+                    const iconEl = document.getElementById(iconId);
+                    if (bodyEl && iconEl) { bodyEl.classList.add('hidden'); iconEl.textContent = '+'; }
+                });
+            }
+        })();
     </script>
 </body>
 </html>

@@ -15,13 +15,7 @@
     pickerBg: document.getElementById('picker-bg'),
     pickerCostume: document.getElementById('picker-costume'),
     btnSaveCostume: document.getElementById('btn-save-costume'),
-    pickerSkin: document.getElementById('picker-skin'),
-    pickerBody: document.getElementById('picker-body'),
-    pickerHair: document.getElementById('picker-hair'),
-    pickerHairColor: document.getElementById('picker-hair-color'),
-    pickerEyes: document.getElementById('picker-eyes'),
-    pickerMouth: document.getElementById('picker-mouth'),
-    pickerShirt: document.getElementById('picker-shirt'),
+    avatarStudio: document.getElementById('avatar-studio'),
     resumeMatchCard: document.getElementById('resume-match-card'),
     resumeCardTitle: document.getElementById('resume-card-title'),
     resumeCardBadge: document.getElementById('resume-card-badge'),
@@ -201,26 +195,102 @@
     renderSwatches(els.pickerBg, Avatar.OPTIONS.bgColors, state.profile.avatar.bgColor, function (val) {
       updateProfileAvatar({ bgColor: val });
     });
-    renderSwatches(els.pickerSkin, Avatar.OPTIONS.skinTones, state.profile.avatar.skinTone, function (val) {
-      updateProfileAvatar({ skinTone: val });
-    });
-    renderChips(els.pickerBody, Avatar.OPTIONS.bodyTypes, state.profile.avatar.bodyType, function (val) {
-      updateProfileAvatar({ bodyType: val });
-    });
-    renderChips(els.pickerHair, Avatar.OPTIONS.hairStyles, state.profile.avatar.hairStyle, function (val) {
-      updateProfileAvatar({ hairStyle: val });
-    });
-    renderSwatches(els.pickerHairColor, Avatar.OPTIONS.hairColors, state.profile.avatar.hairColor, function (val) {
-      updateProfileAvatar({ hairColor: val });
-    });
-    renderChips(els.pickerEyes, Avatar.OPTIONS.eyeStyles, state.profile.avatar.eyeStyle, function (val) {
-      updateProfileAvatar({ eyeStyle: val });
-    });
-    renderChips(els.pickerMouth, Avatar.OPTIONS.mouthStyles, state.profile.avatar.mouthStyle, function (val) {
-      updateProfileAvatar({ mouthStyle: val });
-    });
-    renderSwatches(els.pickerShirt, Avatar.OPTIONS.shirtColors, state.profile.avatar.shirtColor, function (val) {
-      updateProfileAvatar({ shirtColor: val });
+    renderAvatarStudio();
+  }
+
+  /* ---------- Portre Stüdyosu (sekmeli, önizlemeli) ---------- */
+  var STUDIO_TABS = [
+    { id: 'presets', label: '⭐ Hazır' },
+    { id: 'face', label: '🙂 Yüz', fields: [
+      ['skinTone', 'Ten Rengi', 'skinTones'], ['faceShape', 'Yüz Şekli', 'faceShapes'],
+      ['eyeStyle', 'Bakış', 'eyeStyles'], ['eyeColor', 'Göz Rengi', 'eyeColors'],
+      ['mouthStyle', 'İfade', 'mouthStyles'], ['mark', 'Yüz Detayı', 'marks']] },
+    { id: 'hair', label: '💇 Saç & Sakal', fields: [
+      ['hairStyle', 'Saç Modeli', 'hairStyles'], ['hairColor', 'Saç / Sakal Rengi', 'hairColors'],
+      ['facialHair', 'Sakal & Bıyık', 'facialHairs']] },
+    { id: 'head', label: '🎩 Şapka & Gözlük', fields: [
+      ['headwear', 'Şapka', 'headwears'], ['eyewear', 'Gözlük', 'eyewears']] },
+    { id: 'suit', label: '👔 Kıyafet', fields: [
+      ['bodyType', 'Gövde Tipi', 'bodyTypes'], ['suitStyle', 'Kıyafet', 'suitStyles'],
+      ['shirtColor', 'Takım Rengi', 'shirtColors']] },
+    { id: 'extra', label: '💎 Aksesuar', fields: [
+      ['accessory', 'Aksesuar', 'accessories'], ['backdrop', 'Portre Fonu', 'backdrops']] }
+  ];
+  var STUDIO_FACE_CROP = { faceShape: 1, eyeStyle: 1, mouthStyle: 1, mark: 1, eyewear: 1 };
+  var STUDIO_HEAD_CROP = { hairStyle: 1, headwear: 1, facialHair: 1 };
+  var studioTab = 'presets';
+
+  function renderAvatarStudio() {
+    var root = els.avatarStudio;
+    if (!root) return;
+    var av = state.profile.avatar;
+    var html = '<div class="av-tabs" role="tablist">' + STUDIO_TABS.map(function (t) {
+      return '<button type="button" role="tab" class="av-tab' + (t.id === studioTab ? ' active' : '') +
+        '" aria-selected="' + (t.id === studioTab) + '" data-av-tab="' + t.id + '">' + t.label + '</button>';
+    }).join('') + '</div>';
+
+    if (studioTab === 'presets') {
+      html += '<p class="costume-hint av-hint">Bir patron seç, sonra diğer sekmelerden istediğin gibi değiştir. Piyon rengin korunur.</p>' +
+        '<div class="av-presets">' + (Avatar.PRESETS || []).map(function (p, i) {
+          var preview = Avatar.sanitizeAvatar(Object.assign({}, av, p.avatar, { bgColor: av.bgColor }));
+          return '<button type="button" class="av-preset" data-av-preset="' + i + '" aria-label="' + escapeHtml(p.name) + ' görünümünü giy">' +
+            Avatar.renderAvatarSVG(preview, 56) + '<span>' + escapeHtml(p.name) + '</span></button>';
+        }).join('') + '</div>';
+    } else {
+      var tab = STUDIO_TABS.filter(function (t) { return t.id === studioTab; })[0];
+      tab.fields.forEach(function (fd) {
+        var field = fd[0], label = fd[1], list = Avatar.OPTIONS[fd[2]] || [];
+        html += '<div class="av-section"><span class="field-label">' + label + '</span>';
+        if (typeof list[0] === 'string') {
+          html += '<div class="swatch-row">' + list.map(function (hex) {
+            var on = String(av[field]).toLowerCase() === hex.toLowerCase();
+            return '<button type="button" class="swatch-btn' + (on ? ' active' : '') + '" style="background-color:' + hex +
+              '" data-av-field="' + field + '" data-av-val="' + hex + '" aria-label="Renk ' + hex + '" aria-pressed="' + on + '"></button>';
+          }).join('') + '</div>';
+        } else {
+          var crop = STUDIO_FACE_CROP[field] ? '22 18 62 62' : (STUDIO_HEAD_CROP[field] ? '10 0 82 82' : null);
+          html += '<div class="av-grid">' + list.map(function (item) {
+            var patch = {};
+            patch[field] = item.id;
+            if (field === 'hairStyle') patch.headwear = 'none';
+            var preview = Avatar.sanitizeAvatar(Object.assign({}, av, patch));
+            var on = av[field] === item.id;
+            return '<button type="button" class="av-opt' + (on ? ' active' : '') + '" data-av-field="' + field + '" data-av-val="' + item.id +
+              '" aria-pressed="' + on + '">' + Avatar.renderAvatarSVG(preview, 48, crop ? { viewBox: crop, plain: true } : null) +
+              '<span>' + escapeHtml(item.label) + '</span></button>';
+          }).join('') + '</div>';
+        }
+        html += '</div>';
+      });
+    }
+    var scroller = root.closest('.profile-panel');
+    var keep = scroller ? scroller.scrollTop : 0;
+    root.innerHTML = html;
+    if (scroller) scroller.scrollTop = keep;
+  }
+
+  if (els.avatarStudio) {
+    els.avatarStudio.addEventListener('click', function (e) {
+      var tabBtn = e.target.closest('[data-av-tab]');
+      if (tabBtn) {
+        studioTab = tabBtn.getAttribute('data-av-tab');
+        renderAvatarStudio();
+        return;
+      }
+      var presetBtn = e.target.closest('[data-av-preset]');
+      if (presetBtn) {
+        var pr = (Avatar.PRESETS || [])[+presetBtn.getAttribute('data-av-preset')];
+        if (!pr) return;
+        updateProfileAvatar(Object.assign({}, pr.avatar, { bgColor: state.profile.avatar.bgColor }));
+        showToast('"' + pr.name + '" görünümü giyildi.', 'success');
+        return;
+      }
+      var optBtn = e.target.closest('[data-av-field]');
+      if (optBtn) {
+        var patch = {};
+        patch[optBtn.getAttribute('data-av-field')] = optBtn.getAttribute('data-av-val');
+        updateProfileAvatar(patch);
+      }
     });
   }
 

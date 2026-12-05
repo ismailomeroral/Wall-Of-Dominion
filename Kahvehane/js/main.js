@@ -282,9 +282,17 @@
       '<p><b>Açtıktan sonra:</b> yeni per indirebilir, masadaki perlere taş işleyebilirsin (taşı pere sürükle). Masadaki okeyin yerine gerçek taşı koyarsan okeyi alırsın.</p>' +
       '<div class="help-mech"><div><b>Cezalar (+101):</b> işlek taş atmak, okey atmak, yandan alıp o tur açamamak.</div><div><b>Gösterge:</b> ilk taşını atmadan göstergeyi gösterirsen −101.</div>' +
       '<div><b>Puan (düşük iyi):</b> biten −101; açamayan +202; açan elinde kalanın toplamı (okey 101). Çiftten açanınki ×2. Katlamalı: çift açma, okeyle bitirme, elden bitirme çarpanı ikiye katlar.</div>' +
-      '<div><b>💨 Nargile:</b> fırt çek, 4,5 sn duman seni gizler: bir taşını desteye ya da bir rakibin üstüne sürükle, gizlice değiştir.</div>' +
-      '<div><b>🦶 Ayak altı (eşli):</b> bir taşı masanın altından eşine ver; eşin karşılığında bir taş döndürür.</div>' +
-      '<div><b>☝️ Suçla:</b> son 5 saniyede hile yapanı suçlarsan o +101 yer, sen −50 kazanırsın. Haksızsan +101 sen yersin. Duman ve masa altı hışırtısı herkese görünür!</div></div>' +
+      '<div><b>Istaka:</b> taşları sürükle, araya bırakınca komşular kayar. Birkaç taşı seçip birlikte taşıyabilirsin. Desteden ya da yandan aldığın taşı ıstakada istediğin yere sürükle. Grupların altında toplamları yazar.</div>' +
+      '<div><b>Sıra adımları:</b> ① Taş al → ② Diz / Aç / İşle → ③ “Buraya at” yuvasına taş at.</div></div>' +
+      '<h3 style="margin-top:12px">Hileler (kısayollar)</h3><div class="help-mech">' +
+      '<div><b>💨 Nargile (N):</b> masanın tamamı dumana gömülür, herkes sisli görür. İçen kişi bir taşını desteye ya da bir rakibe sürükleyip değiştirir. Uzanan elin yalnızca dumanda gölgesi görünür; boşa sürükleyip şaşırtmaca da yapabilirsin.</div>' +
+      '<div><b>🛡 Istakanı koru (Space):</b> elini ıstakanın üstüne kapat; o sırada çalmaya gelenin eline şaplak!</div>' +
+      '<div><b>🌬 Dumanı dağıt (F):</b> eline aldığın gazeteyle dumanı kısa süre dağıt.</div>' +
+      '<div><b>🦶 Ayak altı (taş seç + A, eşli):</b> kamera masanın altına kayar; ayağını fareyle yürütüp eşinin ayağına değ. Rakipler de masanın altında ayakla araya girebilir. Aynı anda iki taş dolaşırsa sürprizler olur: yanlış kişiye gider, iki taş da düşer, kedi kapar ya da garsona basarsın. Yere düşen taş +101 ve desteye döner.</div>' +
+      '<div><b>👀 Masaya eğil (E):</b> masanın altına bakıp ayakla taşı düşürmeye çalış.</div>' +
+      '<div><b>☝️ Suçla (Q):</b> son 5 saniyede hile yapanı yakalarsan o +101 yer, sen −50 kazanırsın; haksızsan +101 senin. Suçlamada VAR tekrarı çıkar: el ve ayak izleri gösterilir. Şüphe barı ≥70 olanın cezası ×2.</div>' +
+      '<div><b>☕ Çay (T):</b> ocakçıdan çay iste. Ocakçı ara ara masaya bakar; hileyi o anda görürse kendisi yakalar. El sonunda en çok puanı alan çayları öder (çay defteri).</div>' +
+      '<div><b>Yancı:</b> birinin yanına oturan seyirci. Oturduğu kişinin taşlarını görür, fısıldar, tost söyler, istediğini (patronu dahil) ispiyonlar; yanılırsa cezayı patronu yer.</div></div>' +
       '<div class="acts"><button class="primary" type="button" onclick="document.getElementById(\'modal\').classList.add(\'hidden\')">Anladım</button></div>';
   }
   function helpHtml() {
@@ -330,7 +338,10 @@
         if (started) { self.hidden[id] = true; var el = $('hand').querySelector('[data-id="' + id + '"]'); if (el) el.classList.add('gone'); }
       }
     });
-    $('hud-mode').textContent = this.mode === 'local' ? 'Botlarla' : 'Online';
+    $('hud-mode').textContent = this.mode === 'local' ? 'Botlarla' : this.mode === 'yanci' ? 'Yancı' : 'Online';
+    if (this.kind === 'okey') this.scene.onAnnounce = function (e, nv) { return self.announce(e, nv); };
+    this.sendStream = opts.sendStream || function () {};
+    this.yAct = opts.yAct || function () {};
     show('game');
     setTimeout(function () { self.scene.resize(); self.layoutHand(); }, 30);
     this._resize = function () { self.scene.resize(); self.layoutHand(); };
@@ -553,10 +564,10 @@
     };
   };
 
-  GameSession.prototype.pickTarget = function (cb, text) {
+  GameSession.prototype.pickTarget = function (cb, text, includeSelf) {
     var v = this.view, self = this;
     document.querySelector('#target-banner .tb-text').textContent = text || '🎯 Cezayı kime atacaksın? Masadan birine tıkla.';
-    var opps = v.players.filter(function (p, i) { return i !== v.me; });
+    var opps = v.players.filter(function (p, i) { return includeSelf || i !== v.me; });
     this.targetMode = cb;
     this.scene.targeting = opps.map(function (p) { return p.id; });
     $('target-chips').innerHTML = opps.map(function (p) { return '<button type="button" data-pid="' + esc(p.id) + '">' + esc(p.name) + ' · ' + p.count + '</button>'; }).join('');
@@ -600,6 +611,8 @@
     S.unlock();
     var seat = this.scene.seatByPid[this.me];
     if (!seat) return;
+    if (this.kind === 'okey' && !this.isYanci() && seat.glass.level < 0.05) { this.act({ type: 'tea' }); return; }
+    if (this.isYanci && this.isYanci()) return;
     this.fxAs(this.me, seat.glass.level < 0.05 ? 'cay' : 'sip');
   };
   // fxAs(pid, kind): yerelde uygula + ağa yay (moda göre atanır)
@@ -627,7 +640,10 @@
 
   GameSession.prototype.exit = function () {
     clearInterval(this.ambient);
-    $('hand').classList.remove('rack-mode'); $('foot-banner').classList.add('hidden'); $('smoke-veil').classList.add('hidden');
+    $('hand').classList.remove('rack-mode'); $('smoke-veil').classList.add('hidden');
+    $('cheat-bar').classList.add('hidden'); $('steps').classList.add('hidden'); $('announce').classList.add('hidden');
+    if (this.closeUnder) this.closeUnder();
+    clearTimeout(this._tickT);
     S.toggleMusic && S.musicOn() && S.toggleMusic();
     window.removeEventListener('resize', this._resize);
     this.scene.destroy();
@@ -641,29 +657,47 @@
   // ======================= 101 OKEY OTURUMU =======================
   GameSession.prototype.okSt = function () { return { okey: this.view.okey, melds: this.view.melds }; };
   GameSession.prototype.tileById = function (id) { var t = null; this.view.hand.forEach(function (x) { if (x.id === id) t = x; }); return t; };
+  GameSession.prototype.isYanci = function () { return this.mode === 'yanci'; };
+
+  function emptyRack() { var r = []; for (var i = 0; i < 30; i++) r.push(null); return r; }
+  // Satıra taş(lar) yerleştir: dolu yuvadaysa komşular kayarak yer açar
+  function insertAt(rack, idx, ids) {
+    var out = rack.slice();
+    var row = Math.floor(idx / 15), c = idx % 15, k = ids.length;
+    var arr = out.slice(row * 15, row * 15 + 15);
+    arr.splice.apply(arr, [c, 0].concat(ids));
+    var need = k;
+    for (var i = c + k; i < arr.length && need > 0; i++) if (arr[i] == null) { arr.splice(i, 1); i--; need--; }
+    for (var j = c - 1; j >= 0 && need > 0; j--) if (arr[j] == null) { arr.splice(j, 1); need--; }
+    if (need > 0) return null;
+    for (var q = 0; q < 15; q++) out[row * 15 + q] = arr[q];
+    return out;
+  }
 
   GameSession.prototype.syncRack = function () {
-    var v = this.view, ids = v.hand.map(function (t) { return t.id; });
+    var v = this.view, ids = v.hand.map(function (t) { return t.id; }), self = this;
     var first = !this.rack;
-    if (first) this.rack = []; for (var k = this.rack.length; k < 30; k++) this.rack.push(null);
-    var self = this;
+    if (first) this.rack = emptyRack();
     this.rack = this.rack.map(function (id) { return id != null && ids.indexOf(id) >= 0 ? id : null; });
     this.newTiles = this.newTiles || {};
-    ids.forEach(function (id) {
-      if (self.rack.indexOf(id) >= 0) return;
-      var slot = self.rack.indexOf(null, first ? 0 : 0);
-      // yeni çekilen taşı üst sıranın sonuna yakın koy
-      if (!first) { for (var i = 14; i >= 0; i--) if (self.rack[i] == null) { slot = i; break; } }
-      if (slot < 0) slot = self.rack.indexOf(null);
-      self.rack[slot] = id;
+    var fresh = ids.filter(function (id) { return self.rack.indexOf(id) < 0; });
+    fresh.forEach(function (id) {
+      var placed = null;
+      if (self.pendingSlot != null) { placed = insertAt(self.rack, self.pendingSlot, [id]); self.pendingSlot = null; }
+      if (placed) self.rack = placed;
+      else {
+        var slot = -1;
+        for (var i = 14; i >= 0; i--) if (self.rack[i] == null) { slot = i; break; }
+        if (slot < 0) slot = self.rack.indexOf(null);
+        self.rack[slot] = id;
+      }
       if (!first) self.newTiles[id] = Date.now();
     });
     if (first) this.arrange('sirala', true);
   };
 
   GameSession.prototype.placeGroups = function (groups, rest) {
-    var slots = []; for (var i = 0; i < 30; i++) slots.push(null);
-    var pos = 0;
+    var slots = emptyRack(), pos = 0;
     groups.forEach(function (g) {
       if (pos < 15 && (pos % 15) + g.length > 15) pos = 15;
       if (pos + g.length > 30) { pos = 30; return; }
@@ -686,32 +720,35 @@
       this.placeGroups(['y', 'b', 'k', 'r', 'j'].filter(function (k) { return by[k]; }).map(function (k) { return by[k]; }), []);
     }
     this.sel = [];
-    if (!silent) { S.tile(); this.renderOkey(); }
+    if (!silent) { S.tile(); this.renderRack(); this.renderOkeyActions(); }
   };
 
-  // ıstakadaki bitişik taş grupları
-  GameSession.prototype.rackGroups = function () {
-    var self = this, groups = [];
+  // ıstakadaki bitişik gruplar (konumlarıyla)
+  GameSession.prototype.rackSpans = function (rack) {
+    var self = this, spans = [];
+    rack = rack || this.rack;
     [0, 1].forEach(function (r) {
-      var cur = [];
-      for (var c = 0; c < 15; c++) {
-        var id = self.rack[r * 15 + c];
-        if (id != null) cur.push(self.tileById(id));
-        else { if (cur.length) groups.push(cur); cur = []; }
+      var cur = [], start = 0;
+      for (var c = 0; c <= 15; c++) {
+        var id = c < 15 ? rack[r * 15 + c] : null;
+        var t = id != null ? self.tileById(id) : null;
+        if (t) { if (!cur.length) start = c; cur.push(t); }
+        else { if (cur.length) spans.push({ row: r, start: start, tiles: cur }); cur = []; }
       }
-      if (cur.length) groups.push(cur);
     });
-    return groups.filter(function (g) { return g.every(Boolean); });
+    return spans;
   };
+  GameSession.prototype.rackGroups = function () { return this.rackSpans().map(function (s) { return s.tiles; }); };
 
   GameSession.prototype.openInfo = function () {
-    var st = this.okSt(), seri = [], pairs = [], sum = 0;
+    var st = this.okSt(), seri = [], pairs = [], sum = 0, lock = this.view.lockedTile;
     this.rackGroups().forEach(function (g) {
+      if (lock != null && g.some(function (t) { return t.id === lock; })) return;
       var a = OK.analyzeGroup(st, g);
       if (!a) return;
-      if (a.type === 'pair') pairs.push(g); else { seri.push(g); sum += a.sum; }
+      if (a.type === 'pair') pairs.push(g); else { seri.push({ tiles: g, sum: a.sum }); sum += a.sum; }
     });
-    return { seri: seri, sum: sum, pairs: pairs };
+    return { seri: seri.map(function (x) { return x.tiles; }), seriSums: seri.map(function (x) { return x.sum; }), sum: sum, pairs: pairs };
   };
 
   GameSession.prototype.renderOkey = function () {
@@ -721,77 +758,119 @@
     var oc = OK.COLOR_INFO[v.okey.c];
     dot.style.background = oc.hex;
     st.className = 'status';
+    var yan = this.isYanci();
     if (v.phase === 'over') stx.textContent = 'El bitti';
-    else if (v.turn === v.me && v.phase === 'draw') { stx.textContent = 'Sıra sende · Desteden ya da yandan taş çek'; st.className = 'status me'; }
-    else if (v.turn === v.me) { stx.textContent = me.opened ? 'Sıra sende · İşle, per indir ya da taş at' : 'Sıra sende · Aç ya da taş at'; st.className = 'status me'; }
+    else if (yan) stx.textContent = 'Yancısın: ' + me.name + ' · Sıra: ' + v.players[v.turn].name;
+    else if (v.turn === v.me && v.phase === 'draw') { stx.textContent = 'Sıra sende · Taş al (desteden ya da yandan)'; st.className = 'status me'; }
+    else if (v.turn === v.me) { stx.textContent = 'Sıra sende · ' + (me.opened ? 'İşle / per indir, sonra taş at' : 'Diz, açabiliyorsan aç, sonra taş at'); st.className = 'status me'; }
     else stx.textContent = 'Sıra: ' + v.players[v.turn].name + ' · Okey: ' + oc.name + ' ' + v.okey.n;
+    // adım çubuğu
+    var steps = $('steps');
+    steps.classList.toggle('hidden', yan || v.phase === 'over');
+    var cur = v.turn === v.me ? (v.phase === 'draw' ? 1 : 2) : 0;
+    steps.querySelectorAll('span').forEach(function (sp) {
+      var n = +sp.dataset.step;
+      sp.className = cur === 0 ? '' : n === cur || (cur === 2 && n === 3) ? 'on' : n < cur ? 'done' : '';
+    });
     $('hud-round').textContent = 'El ' + v.round + (v.mult > 1 ? ' · ×' + v.mult : '');
     var team = '';
     if (v.rules.esli) { var tot = [0, 0]; v.players.forEach(function (p) { tot[p.team] += p.score; }); team = ' · Takım ' + tot[me.team] + ' / Rakip ' + tot[1 - me.team]; }
-    $('me-line').textContent = me.name + ' · ' + v.hand.length + ' taş · Puan ' + me.score + team + (me.roundPen ? ' · Bu el ceza ' + (me.roundPen > 0 ? '+' : '') + me.roundPen : '');
-    this.scene.deckActive = v.turn === v.me && v.phase === 'draw';
+    $('me-line').textContent = (yan ? '👀 ' : '') + me.name + ' · ' + v.hand.length + ' taş · Puan ' + me.score + team + (me.roundPen ? ' · Bu el ceza ' + (me.roundPen > 0 ? '+' : '') + me.roundPen : '');
+    this.scene.deckActive = !yan && v.turn === v.me && v.phase === 'draw';
     this.renderRack();
     this.renderOkeyActions();
-    // ayak altı paketi
-    var fb = $('foot-banner');
-    if (v.footIncoming) {
-      var t = v.footIncoming.tile;
-      fb.innerHTML = '🦶 Eşin masanın altından verdi: <img alt="" src="' + TL.url(t) + '"> Karşılığında bir taşına tıkla <button class="pink small" type="button" data-act="footRandom">Rastgele ver</button>';
-      fb.classList.remove('hidden');
-    } else fb.classList.add('hidden');
-    $('smoke-veil').classList.toggle('hidden', !me.smoking);
-    if (me.smoking) { clearTimeout(this._veilT); var self = this; this._veilT = setTimeout(function () { $('smoke-veil').classList.add('hidden'); self.renderOkeyActions(); }, me.smokeLeft); }
+    this.renderCheatBar();
+    this.updateUnder();
+    var self = this;
+    clearTimeout(this._tickT);
+    var anyCd = v.cd && Object.keys(v.cd).some(function (k) { return v.cd[k] > 0; });
+    if (anyCd || me.smoking || me.guarding || me.peeking) {
+      this._tickT = setTimeout(function tick() {
+        if (!self.view || self.view !== v) return;
+        if (v.cd) Object.keys(v.cd).forEach(function (k) { v.cd[k] = Math.max(0, v.cd[k] - 1000); });
+        ['smokeLeft', 'guardLeft', 'peekLeft'].forEach(function (k) { me[k] = Math.max(0, (me[k] || 0) - 1000); });
+        if (me.smokeLeft <= 0) me.smoking = false; if (me.guardLeft <= 0) me.guarding = false; if (me.peekLeft <= 0) me.peeking = false;
+        self.renderCheatBar(); self.updateUnder();
+        var rk = document.querySelector('.rack'); if (rk) rk.classList.toggle('guarded', !!me.guarding);
+        if (me.smoking || me.guarding || me.peeking || Object.keys(v.cd).some(function (k) { return v.cd[k] > 0; })) self._tickT = setTimeout(tick, 1000);
+      }, 1000);
+    }
   };
 
-  GameSession.prototype.renderRack = function () {
+  // ---------- ıstaka (FLIP animasyonlu) ----------
+  GameSession.prototype.renderRack = function (preview) {
     var v = this.view, self = this, st = this.okSt();
+    if (!preview && this.drag && this.drag.preview) preview = this.drag.preview.map(function (id) { return id === '__in' ? null : id; });
+    var rack = preview || this.rack;
     var info = this.openInfo();
     var me = v.players[v.me];
     var now = Date.now();
-    var html = '<div class="rack"><div class="rack-info"><span>' +
-      (me.opened ? (me.openType === 'cift' ? 'Çiftten açtın' : 'Açtın: ' + me.openValue) :
-        '<span class="' + (info.sum >= v.rules.openMin ? 'ok' : '') + '">Per: ' + info.sum + '/' + v.rules.openMin + '</span> · <span class="' + (info.pairs.length >= v.rules.ciftMin ? 'ok' : '') + '">Çift: ' + info.pairs.length + '/' + v.rules.ciftMin + '</span>') +
-      '</span><span>' + v.hand.length + ' taş</span></div>';
+    var old = {};
+    $('hand').querySelectorAll('.tile[data-id]').forEach(function (el) { old[el.dataset.id] = el.getBoundingClientRect(); });
+    var lifted = this.drag && this.drag.ids ? this.drag.ids : [];
+    var html = '<div class="rack' + (me.guarding ? ' guarded' : '') + '"><div class="rack-info"><span>' +
+      (this.isYanci() ? '👀 ' + esc(me.name) + ' ıstakası' : me.opened ? (me.openType === 'cift' ? 'Çiftten açtın' : 'Açtın: ' + me.openValue) :
+        '<span class="' + (info.sum >= v.rules.openMin ? 'ok' : '') + '">Per toplamı: ' + info.sum + '/' + v.rules.openMin + '</span> · <span class="' + (info.pairs.length >= v.rules.ciftMin ? 'ok' : '') + '">Çift: ' + info.pairs.length + '/' + v.rules.ciftMin + '</span>') +
+      '</span><span>' + v.hand.length + ' taş' + (v.turn === v.me && v.phase === 'play' ? (this.isYanci() ? ' · sırası onda' : ' · bir taş atmalısın') : '') + '</span></div>';
+    var spans = this.rackSpans(rack);
     [0, 1].forEach(function (r) {
-      html += '<div class="rack-row">';
+      html += '<div class="rack-row" data-row="' + r + '">';
       for (var c = 0; c < 15; c++) {
-        var i = r * 15 + c, id = self.rack[i];
+        var i = r * 15 + c, id = rack[i];
         html += '<div class="slot" data-slot="' + i + '">';
         if (id != null) {
           var t = self.tileById(id);
           if (t) {
-            var cls = 'tile' + (self.sel.indexOf(id) >= 0 ? ' sel' : '') + (self.newTiles[id] && now - self.newTiles[id] < 4000 ? ' new' : '');
+            var cls = 'tile' + (self.sel.indexOf(id) >= 0 ? ' sel' : '') + (self.newTiles[id] && now - self.newTiles[id] < 4000 ? ' new' : '') + (lifted.indexOf(id) >= 0 ? ' lifted' : '') + (v.lockedTile === id ? ' locked' : '');
             html += '<div class="' + cls + '" data-id="' + id + '" style="background-image:url(' + TL.url(t) + ')">' + (OK.isJoker(st, t) ? '<span class="jk">OKEY</span>' : '') + '</div>';
           }
         }
         html += '</div>';
       }
+      // grup etiketleri
+      spans.filter(function (s) { return s.row === r && s.tiles.length >= 2; }).forEach(function (s) {
+        var a = OK.analyzeGroup(st, s.tiles);
+        var cls = !a ? 'bad' : a.type === 'pair' ? 'pair' : 'ok';
+        var txt = !a ? (s.tiles.length >= 3 ? '✗' : '') : a.type === 'pair' ? 'çift' : (a.type === 'set' ? 'per ' : 'seri ') + a.sum;
+        if (!txt) return;
+        html += '<div class="grp ' + cls + '" style="left:calc(' + s.start + ' * (var(--tw) + 3px));width:calc(' + s.tiles.length + ' * (var(--tw) + 3px) - 3px)">' + txt + '</div>';
+      });
       html += '</div>';
     });
     html += '</div>';
     $('hand').innerHTML = html;
     this.layoutRack();
+    // FLIP: taşlar eski yerlerinden kayarak gelsin
+    $('hand').querySelectorAll('.tile[data-id]').forEach(function (el) {
+      var o = old[el.dataset.id]; if (!o) return;
+      var n = el.getBoundingClientRect(), dx = o.left - n.left, dy = o.top - n.top;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+      el.style.transition = 'none'; el.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+      requestAnimationFrame(function () { el.style.transition = 'transform .2s cubic-bezier(.2,.8,.2,1)'; el.style.transform = ''; });
+    });
   };
 
   GameSession.prototype.layoutRack = function () {
     var rack = $('hand').querySelector('.rack'); if (!rack) return;
     var W = window.innerWidth;
-    var tw = Math.max(20, Math.min(46, (W - 40) / 15.6, window.innerHeight * 0.06));
+    var tw = Math.max(20, Math.min(46, (W - 40) / 15.6, window.innerHeight * 0.058));
     rack.style.setProperty('--tw', tw + 'px');
-    if (this.scene) this.scene.localUiH = Math.max(200, document.querySelector('#screen-game .bottom').offsetHeight);
+    var bh = document.querySelector('#screen-game .bottom').offsetHeight; $('screen-game').style.setProperty('--bottom-h', bh + 'px');
+    if (this.scene) this.scene.localUiH = Math.max(200, bh);
   };
 
   GameSession.prototype.renderOkeyActions = function () {
     var v = this.view, me = v.players[v.me], btns = [], hint = '';
+    if (this.isYanci()) return this.renderYanciActions();
     var myTurn = v.turn === v.me && v.phase !== 'over';
     var info = this.openInfo();
     var st = this.okSt();
     var selTile = this.sel.length === 1 ? this.tileById(this.sel[0]) : null;
     if (myTurn && v.phase === 'draw') {
-      btns.push(['primary', 'drawDeck', '🀫 Desteden çek']);
+      btns.push(['primary', 'drawDeck', '🀫 Desteden al']);
       var n = v.players.length, prev = (((v.me - v.dir) % n) + n) % n, top = v.discards[prev].top.slice(-1)[0];
       if (top) btns.push(['secondary', 'drawSide', '↙ Yandan al']);
-      hint = 'Desteye ya da soldaki taşa tıkla. Yandan alırsan (açmadıysan) o tur açman gerekir.';
+      hint = 'Desteye ya da soldaki taşa tıkla, ya da taşı sürükleyip ıstakanda istediğin yere bırak.';
     } else if (myTurn && v.phase === 'play') {
       if (!me.opened) {
         var can = info.sum >= v.rules.openMin || info.pairs.length >= v.rules.ciftMin;
@@ -805,27 +884,47 @@
       if (selTile) {
         if (OK.isJoker(st, selTile)) hint = 'Dikkat: okey atmak +101 ceza!';
         else if (v.melds.length && OK.addTarget(st, selTile)) hint = me.opened ? 'Bu taş işlek: masadaki pere sürükle. Atarsan +101!' : 'Dikkat: işlek taş! Atarsan +101.';
-        else hint = 'Taşı masaya sürükleyerek de atabilirsin.';
-      } else hint = me.opened ? 'Taşları pere sürükleyerek işle, ya da bir taş seçip at.' : 'Taşları gruplayıp “Aç”a bas. “Seri diz” senin için dener.';
+        else hint = 'Taşı “Buraya at” yuvasına sürükle ya da “At”a bas.';
+      } else hint = me.opened ? 'Taşları pere sürükleyerek işle; sonra bir taşı “Buraya at” yuvasına at.' : 'Taşları boşlukla grupla (altında toplamı yazar). “Seri diz” senin için dener.';
     }
     btns.push(['ghost small', 'arrSeri', '⇆ Seri diz']);
     btns.push(['ghost small', 'arrCift', '⇆ Çift diz']);
     btns.push(['ghost small', 'arrSort', '⇆ Sırala']);
-    if (v.rules.hile && v.phase !== 'over') {
-      if (me.smoking) {
-        btns.push(['pink pulse', 'stealDeck', '🎩 Desteden çal', !selTile]);
-        hint = selTile ? 'Seçtiğin taşı desteye ya da bir rakibin üstüne sürükle.' : 'Duman seni gizliyor: değiştireceğin taşı seç.';
-      } else {
-        var cd = Math.ceil((me.smokeReadyIn || 0) / 1000);
-        btns.push(['secondary', 'smoke', cd > 0 ? '💨 Nargile (' + cd + ')' : '💨 Nargile', cd > 0]);
-      }
-      if (v.rules.esli) btns.push(['secondary', 'foot', '🦶 Ayak altı', !selTile || v.footBusy]);
-      btns.push(['danger', 'accuse', '☝️ Suçla']);
-    }
     if (v.phase === 'over') btns.push(['gold', 'score', '🏆 Sonuçlar']);
+    if (me.smoking) hint = '💨 Duman seni gizliyor: bir taşını desteye ya da bir rakibe sürükle. Boşa sürüklersen sadece şaşırtırsın.';
     $('actions').innerHTML = btns.map(function (b) { return '<button type="button" class="' + b[0] + '" data-act="' + b[1] + '"' + (b[3] ? ' disabled' : '') + '>' + b[2] + '</button>'; }).join('');
     if (!this.targetMode) this.hint(hint, false);
-    if (me.smokeReadyIn > 0 && !me.smoking) { var self = this; clearTimeout(this._cdT); this._cdT = setTimeout(function () { if (self.view === v) { me.smokeReadyIn = Math.max(0, me.smokeReadyIn - 1000); self.renderOkeyActions(); } }, 1000); }
+  };
+
+  GameSession.prototype.renderCheatBar = function () {
+    var v = this.view, bar = $('cheat-bar');
+    if (!v || v.kind !== 'okey' || !v.rules.hile || v.phase === 'over') { bar.classList.add('hidden'); return; }
+    var me = v.players[v.me], cd = v.cd || {};
+    var anySmoke = v.players.some(function (p) { return p.smoking; });
+    var c = function (k) { return cd[k] > 0 ? ' <span class="cd">' + Math.ceil(cd[k] / 1000) + 's</span>' : ''; };
+    var items = this.isYanci() ? [] : [
+      this.footCall ? ['footJoin', '🦶 Eşin dürtüyor! Masanın altına bak', 'A', false, true] : null,
+      ['smoke', '💨 Nargile' + c('smoke'), 'N', cd.smoke > 0],
+      ['guard', '🛡 Istakanı koru' + c('guard'), 'Space', cd.guard > 0, anySmoke && !me.smoking],
+      ['fan', '🌬 Dumanı dağıt' + c('fan'), 'F', cd.fan > 0 || !anySmoke],
+      ['peek', '👀 Masaya eğil' + c('peek'), 'E', cd.peek > 0, v.footGames && v.footGames.length && !me.inFoot],
+      v.rules.esli ? ['foot', '🦶 Ayak altı' + c('foot'), 'seç+A', cd.foot > 0 || !this.sel.length] : null,
+      ['accuse', '☝️ Suçla', 'Q', cd.accuse > 0],
+      ['tea', '☕ Ocakçı, çay!' + c('tea'), 'T', cd.tea > 0]
+    ];
+    bar.innerHTML = items.filter(Boolean).map(function (b) {
+      var sp = b[1].indexOf(' '), ico = b[1].slice(0, sp), txt = b[1].slice(sp + 1);
+      return '<button type="button" data-act="' + b[0] + '"' + (b[3] ? ' disabled' : '') + ' class="' + (b[4] ? 'hot' : '') + '" title="' + txt.replace(/<[^>]+>/g, '') + '"><i>' + ico + '</i> <span class="lbl">' + txt + '</span><kbd>' + b[2] + '</kbd></button>';
+    }).join('');
+    bar.classList.toggle('hidden', !items.filter(Boolean).length);
+  };
+
+  GameSession.prototype.renderYanciActions = function () {
+    var v = this.view, me = v.players[v.me];
+    var btns = [['gold', 'yTost', '🍞 Ocakçı, bir tost!'], ['secondary', 'yWhisper', '🤫 Fısılda'], ['danger', 'yAccuse', '👉 Hile yaptı!'], ['ghost small', 'yPatron', '🪑 Başka birinin yanına geç']];
+    if (v.phase === 'over') btns.push(['gold', 'score', '🏆 Sonuçlar']);
+    $('actions').innerHTML = btns.map(function (b) { return '<button type="button" class="' + b[0] + '" data-act="' + b[1] + '">' + b[2] + '</button>'; }).join('');
+    this.hint('Yancısın: ' + me.name + ' adlı oyuncunun taşlarını görüyorsun. Fısıldayarak yardım et ya da birini (patronun dahil!) ispiyonla.', false);
   };
 
   GameSession.prototype.okeyAction = function (what) {
@@ -834,12 +933,7 @@
     switch (what) {
       case 'drawDeck': this.act({ type: 'draw', from: 'deck' }); break;
       case 'drawSide': this.act({ type: 'draw', from: 'discard' }); break;
-      case 'open': {
-        var info = this.openInfo();
-        var groups = info.sum >= v.rules.openMin ? info.seri : info.pairs;
-        this.act({ type: 'open', groups: groups.map(function (g) { return g.map(function (t) { return t.id; }); }) });
-        break;
-      }
+      case 'open': this.openPreview(); break;
       case 'meld': {
         var inf = this.openInfo(), gs = me.openType === 'cift' ? inf.pairs : inf.seri;
         this.act({ type: 'meld', groups: gs.map(function (g) { return g.map(function (t) { return t.id; }); }) });
@@ -851,20 +945,166 @@
       case 'arrCift': this.arrange('cift'); break;
       case 'arrSort': this.arrange('sirala'); break;
       case 'smoke': this.act({ type: 'smoke' }); break;
-      case 'stealDeck': if (selTile != null) { this.act({ type: 'steal', tile: selTile, from: 'deck' }); this.sel = []; } break;
-      case 'foot': if (selTile != null) { this.act({ type: 'foot', tile: selTile }); this.sel = []; } break;
-      case 'footRandom': {
-        if (!v.footIncoming) break;
-        var t = OB.chooseDiscard({ okey: v.okey, melds: v.melds, players: [{ hand: v.hand, opened: me.opened }] }, 0, null);
-        this.act({ type: 'footReturn', tile: t.id });
+      case 'guard': this.act({ type: 'guard' }); break;
+      case 'fan': this.act({ type: 'fan' }); break;
+      case 'peek': this.act({ type: 'peek' }); break;
+      case 'tea': this.act({ type: 'tea' }); break;
+      case 'footJoin':
+        if (this.footCall) { this._joinKey = this.footCall; this.footCall = null; this.updateUnder(); this.renderCheatBar(); }
         break;
-      }
-      case 'accuse': {
+      case 'foot':
+        if (this.footCall) { this.okeyAction('footJoin'); break; }
+        if (this.sel.length) selTile = this.sel[this.sel.length - 1];
+        if (selTile == null) { this.hint('Önce eşine vereceğin taşı seç (ya da taşı eşinin üstüne sürükle).', true); break; }
+        this.act({ type: 'footStart', tile: selTile }); this.sel = []; break;
+      case 'accuse':
         this.pickTarget(function (pid) { self.act({ type: 'accuse', target: pid }); }, 'Kimi suçluyorsun? Son 5 saniyede hile yaptıysa +101 o yer; yapmadıysa sen!');
         break;
-      }
       case 'score': this.showOkeyResults(); break;
+      case 'yTost': this.yAct({ kind: 'tost' }); toast('Ocakçıya tost söyledin.'); break;
+      case 'yWhisper': this.whisperMenu(); break;
+      case 'yAccuse':
+        this.pickTarget(function (pid) { self.yAct({ kind: 'accuse', target: pid }); }, 'Kim hile yaptı? (Patronunu da ispiyonlayabilirsin.) Yanılırsan patronun +101 yer!', true);
+        break;
+      case 'yPatron': {
+        var html = '<h2>Kimin yanına oturacaksın?</h2><div class="acts" style="justify-content:flex-start">' + v.players.map(function (p) { return '<button class="secondary" type="button" data-pat="' + esc(p.id) + '">' + esc(p.name) + '</button>'; }).join('') + '</div>';
+        modal(html);
+        $('modal-box').onclick = function (e) { var b = e.target.closest('[data-pat]'); if (!b) return; closeModal(); $('modal-box').onclick = null; self.yAct({ kind: 'patron', patron: b.dataset.pat }); };
+        break;
+      }
     }
+  };
+
+  GameSession.prototype.whisperMenu = function () {
+    var self = this;
+    var PH = ['Dikkat, sağdaki çalıyor!', 'Okeyi tut!', 'Eğil, masanın altında iş var!', 'Ocakçı geliyor, dur!', 'Şu taşı işle!', 'Açabilirsin bence!', 'Istakanı koru!'];
+    modal('<h2>🤫 Fısılda</h2><div class="acts" style="justify-content:flex-start;flex-wrap:wrap">' + PH.map(function (p) { return '<button class="secondary small" type="button" data-w="' + esc(p) + '">' + esc(p) + '</button>'; }).join('') + '</div>' +
+      '<div class="row" style="margin-top:12px"><input id="w-text" maxlength="60" placeholder="Kendi fısıltın…"><button class="primary" type="button" id="w-send">Fısılda</button></div>');
+    var send = function (t) { if (!t) return; closeModal(); self.yAct({ kind: 'whisper', text: t }); toast('Fısıldadın: ' + t); };
+    $('modal-box').onclick = function (e) { var b = e.target.closest('[data-w]'); if (b) send(b.dataset.w); };
+    $('w-send').onclick = function () { send($('w-text').value.trim()); };
+  };
+
+  // Açılış önizlemesi ve onay
+  GameSession.prototype.openPreview = function () {
+    var v = this.view, self = this, info = this.openInfo();
+    var useSeri = info.sum >= v.rules.openMin;
+    var groups = useSeri ? info.seri : info.pairs;
+    var st = this.okSt();
+    var rows = groups.map(function (g) {
+      var a = OK.analyzeGroup(st, g);
+      return '<div class="ann-meld">' + g.map(function (t) { return '<img alt="" src="' + TL.url(t) + '">'; }).join('') + '<div>' + (a.type === 'pair' ? 'çift' : (a.type === 'set' ? 'per ' : 'seri ') + a.sum) + '</div></div>';
+    }).join('');
+    modal('<h2>Açılış: ' + (useSeri ? info.sum + ' puan' : groups.length + ' çift') + '</h2><p>Bu gruplar masaya inecek. Diğer taşların ıstakanda kalır.</p><div class="announce-in"><div class="ann-melds" style="display:flex;flex-wrap:wrap;gap:10px">' + rows + '</div></div>' +
+      '<div class="acts"><button class="ghost" type="button" id="op-no">Vazgeç</button><button class="gold" type="button" id="op-yes">Aç (Enter)</button></div>');
+    $('op-no').onclick = closeModal;
+    $('op-yes').onclick = function () { closeModal(); self.act({ type: 'open', groups: groups.map(function (g) { return g.map(function (t) { return t.id; }); }) }); };
+    this._openConfirm = $('op-yes').onclick;
+  };
+
+  // Biri açınca büyük duyuru
+  GameSession.prototype.announce = function (e, nv) {
+    var p = nv.players.filter(function (x) { return x.id === e.pid; })[0]; if (!p) return null;
+    var st = { okey: nv.okey };
+    var you = e.pid === this.me;
+    var title = e.t === 'open' ? (you ? 'Açtın' : esc(p.name) + ' açtı') + ' · ' + (e.kind === 'cift' ? e.melds.length + ' çift' + (e.mult > 1 ? ' · katlama ×' + e.mult : '') : e.sum) : (you ? 'Per indirdin' : esc(p.name) + ' per indirdi');
+    var html = '<h3>' + title + '</h3><div class="ann-melds">' + e.melds.map(function (m) {
+      var a = OK.analyzeGroup(st, m.tiles);
+      return '<div class="ann-meld">' + m.tiles.map(function (t) { return '<img alt="" src="' + TL.url(t) + '">'; }).join('') + '<div>' + (a ? (a.type === 'pair' ? 'çift' : (a.type === 'set' ? 'per ' : 'seri ') + a.sum) : '') + '</div></div>';
+    }).join('') + '</div>';
+    var el = $('announce'); el.innerHTML = html; el.classList.remove('hidden');
+    var ms = e.t === 'open' ? 2600 : 1400;
+    return new Promise(function (res) { setTimeout(function () { el.classList.add('hidden'); res(); }, ms); });
+  };
+
+  GameSession.prototype.showZone = function (owner) {
+    var v = this.view, p = v.players[owner]; if (!p) return;
+    var st = this.okSt();
+    var ms = v.melds.filter(function (m) { return m.owner === owner; });
+    modal('<div class="zone-modal"><h2>' + esc(p.name) + ' · ' + (p.openType === 'cift' ? 'Çiftten açtı' : 'Açılış ' + p.openValue) + '</h2><div class="zm">' + ms.map(function (m) {
+      var a = OK.analyzeGroup(st, m.tiles);
+      return '<div>' + m.tiles.map(function (t) { return '<img alt="" src="' + TL.url(t) + '">'; }).join('') + '<br><small>' + (a ? (a.type === 'pair' ? 'çift' : (a.type === 'set' ? 'per ' : 'seri ') + a.sum) : '') + '</small></div>';
+    }).join('') + '</div><div class="acts"><button class="primary" type="button" onclick="document.getElementById(\'modal\').classList.add(\'hidden\')">Kapat</button></div></div>');
+  };
+
+  // ---------- akışlar ----------
+  GameSession.prototype.onStream = function (m) {
+    if (!m || this.kind !== 'okey') return;
+    var sc = this.scene;
+    if (m.t === 'hand') { if (m.pid !== this.me || this.isYanci()) sc.handStream(m.pid, m.a, m.r, m.on); }
+    else if (m.t === 'under') { if (this.under) this.under.update(m); sc.footLogPush(m.feet); }
+    else if (m.t === 'whisper') {
+      if (m.to === this.me && !this.isYanci()) {
+        sc.yanciSay(m.yid, m.text, 4200, { lean: true });
+        var w = document.createElement('div'); w.className = 'whisper-toast'; w.textContent = '🤫 ' + m.from + ': ' + m.text;
+        $('screen-game').appendChild(w); setTimeout(function () { w.remove(); }, 4200);
+      }
+    } else if (m.t === 'fx') {
+      if (m.kind === 'whisper') { if (!(m.pid === this.me && !this.isYanci())) sc.yanciSay(m.yid, 'fıs fıs…', 1600, { lean: true }); }
+      else if (m.kind === 'tost') {
+        var seat = sc.seatByPid[m.pid];
+        if (seat) { seat.toastUntil = sc.time + 90000; seat.toastBites = 0; }
+        if (m.yid) sc.yanciSay(m.yid, 'Ocakçı! Bir kaşarlı tost!', 2200);
+        sc.callWaiter();
+      } else if (m.kind === 'sip' || m.kind === 'cay') sc.fx(m.pid, m.kind);
+    }
+  };
+
+  // Dumanda el hareketini yayınla (şaşırtmaca dahil)
+  GameSession.prototype.streamHand = function (sx, sy, on) {
+    var v = this.view; if (!v || this.isYanci()) return;
+    var now = Date.now();
+    if (on && now - (this._lastHand || 0) < 66) return;
+    this._lastHand = now;
+    var sr = $('scene').getBoundingClientRect();
+    var w = this.scene.unproject(sx - sr.left, sy - sr.top, 0.45);
+    var c = this.scene.toCanon(w.x, w.z);
+    this.scene.handStream(this.me, c.a, c.r, on);
+    this.sendStream({ t: 'hand', a: c.a, r: Math.min(1.3, c.r), on: on });
+  };
+
+  // ---------- masa altı ----------
+  GameSession.prototype.updateUnder = function () {
+    var v = this.view; if (!v || this.kind !== 'okey' || this.isYanci()) return;
+    var me = v.players[v.me], role = null, ms = 0, key = null;
+    (v.footGames || []).forEach(function (g) {
+      if (g.pid === me.id) { role = 'carrier'; ms = g.left; key = 'c' + g.pid; }
+      else if (g.partner === me.id && !role) { role = 'partner'; ms = g.left; key = 'p' + g.pid; }
+    });
+    if (!role && me.peeking) { role = 'peek'; ms = me.peekLeft; key = 'k'; }
+    if (key && key === this._dismissKey) role = null;
+    else if (!key) this._dismissKey = null;
+    this._underKey = key;
+    // eşimiz dürtünce kamerayı zorla kaydırma: davet et (A / düğme)
+    var call = role === 'partner' && this._joinKey !== key ? key : null;
+    if (call !== this.footCall) {
+      this.footCall = call;
+      if (call) { toast('🦶 Eşin masanın altından dürtüyor! Bakmak için A’ya bas.'); S.alert && S.alert(); }
+      this.renderCheatBar();
+    }
+    if (call) role = null;
+    var self = this;
+    if (!this.under) {
+      this.under = new KH.UnderTable($('under'), {
+        me: this.me,
+        onMove: function (a, r) { self.sendStream({ t: 'foot', a: a, r: r }); },
+        onRet: function (id) { self.sendStream({ t: 'footRet', tile: id }); },
+        myHand: function () { return self.view ? self.view.hand : []; }
+      });
+    }
+    this.under.setPlayers(v.players, v.me);
+    if (role && ms > 0) {
+      if (!this.under.open || this.under.role !== role) {
+        this.under.show(role, { ms: ms });
+        $('under-wrap').classList.add('open'); $('screen-game').classList.add('under');
+      }
+      this.under.until = performance.now() + ms;
+    } else if (this.under.open) { this.under.hide(); $('under-wrap').classList.remove('open'); $('screen-game').classList.remove('under'); }
+  };
+  GameSession.prototype.closeUnder = function () {
+    if (this.under && this.under.open) this._dismissKey = this._underKey;
+    if (this.under) this.under.hide();
+    $('under-wrap').classList.remove('open'); $('screen-game').classList.remove('under');
   };
 
   GameSession.prototype.onPrivate = function (e) {
@@ -872,26 +1112,28 @@
     var lbl = function (t) { return t.fake ? 'sahte okey' : OK.COLOR_INFO[t.c].name + ' ' + t.n; };
     if (e.t === 'steal') { toast('🎩 ' + lbl(e.gave) + ' verdin, ' + lbl(e.got) + ' aldın ' + (e.from === 'deck' ? '(desteden)' : '(' + n(e.from) + ')') + '. Kimse görmedi… umarım.'); if (this.newTiles) this.newTiles[e.got.id] = Date.now(); }
     if (e.t === 'robbed') { toast('😠 Istakandaki ' + lbl(e.lost) + ' gitmiş, yerine ' + lbl(e.got) + ' gelmiş! Biri dumanın arkasından çaldı…', true); if (this.newTiles) this.newTiles[e.got.id] = Date.now(); }
-    if (e.t === 'footGot') { toast('🦶 Eşin karşılık olarak ' + lbl(e.tile) + ' verdi.'); if (this.newTiles) this.newTiles[e.tile.id] = Date.now(); }
-    if (e.t === 'footIn') S.rustle();
+    if (e.t === 'footGot') { toast('🦶 Masanın altından ' + lbl(e.tile) + ' geldi (' + n(e.from) + ').'); if (this.newTiles) this.newTiles[e.tile.id] = Date.now(); }
   };
 
   GameSession.prototype.showOkeyResults = function () {
     var v = this.view; if (!v || !v.results) return;
     var res = v.results, byPid = {};
     res.list.forEach(function (r) { byPid[r.pid] = r; });
+    var name = function (pid) { var p = v.players.filter(function (x) { return x.id === pid; })[0]; return p ? p.name : ''; };
     var fin = res.finisher ? v.players.filter(function (p) { return p.id === res.finisher; })[0] : null;
     var rows = v.players.slice().sort(function (a, b) { return a.score - b.score; });
+    var ledger = {}; (res.ledger || []).forEach(function (l) { ledger[l.pid] = l.debt; });
     var html = '<div class="winner-hero"><canvas id="win-av"></canvas><div><h2>' + (fin ? esc(fin.name) + ' bitirdi!' : 'Deste bitti') + '</h2><p>' +
       (res.okey ? 'Okey atarak bitti · ' : '') + (res.elden ? 'Elden bitti · ' : '') + 'Çarpan ×' + res.mult + '. Düşük puan iyidir.</p></div></div>' +
-      '<table class="score-table okey-res"><tr><th>Oyuncu</th><th>Durum</th><th>Bu el</th><th>Toplam</th></tr>' +
+      '<table class="score-table okey-res"><tr><th>Oyuncu</th><th>Durum</th><th>Bu el</th><th>Toplam</th><th>☕</th></tr>' +
       rows.map(function (p) {
         var r = byPid[p.id] || {};
-        return '<tr class="' + (p.id === res.finisher ? 'win' : '') + '"><td>' + esc(p.name) + (v.rules.esli ? ' <small>(T' + (p.team + 1) + ')</small>' : '') + '</td><td>' + (p.id === res.finisher ? 'Bitirdi' : r.opened ? 'Açtı · ' + r.left + ' taş' : 'Açamadı') + (r.pen ? ' · ceza ' + (r.pen > 0 ? '+' : '') + r.pen : '') + '</td><td>' + (r.score > 0 ? '+' : '') + r.score + '</td><td>' + p.score + '</td></tr>';
+        return '<tr class="' + (p.id === res.finisher ? 'win' : '') + '"><td>' + esc(p.name) + (v.rules.esli ? ' <small>(T' + (p.team + 1) + ')</small>' : '') + '</td><td>' + (p.id === res.finisher ? 'Bitirdi' : r.opened ? 'Açtı · ' + r.left + ' taş' : 'Açamadı') + (r.pen ? ' · ceza ' + (r.pen > 0 ? '+' : '') + r.pen : '') + '</td><td>' + (r.score > 0 ? '+' : '') + r.score + '</td><td>' + p.score + '</td><td>' + (ledger[p.id] || 0) + '</td></tr>';
       }).join('') + '</table>' +
-      (res.teams ? '<p style="margin-top:10px"><b>Takım 1:</b> ' + res.teams[0] + ' · <b>Takım 2:</b> ' + res.teams[1] + '</p>' : '') +
+      (res.teaPayer ? '<p style="margin-top:10px">☕ <b>Çay defteri:</b> bu elin çayları (' + res.glasses + ' bardak) <b>' + esc(name(res.teaPayer)) + '</b>’ten! Ocakçı deftere yazdı.</p>' : '') +
+      (res.teams ? '<p><b>Takım 1:</b> ' + res.teams[0] + ' · <b>Takım 2:</b> ' + res.teams[1] + '</p>' : '') +
       '<div class="acts"><button class="ghost" type="button" id="btn-ro-exit">Masadan kalk</button>' +
-      (this.mode !== 'guest' ? '<button class="primary" type="button" id="btn-ro-next">Yeni el dağıt</button>' : '<button class="secondary" type="button" disabled>Oda sahibi yeni eli dağıtacak…</button>') + '</div>';
+      (this.mode !== 'guest' && this.mode !== 'yanci' ? '<button class="primary" type="button" id="btn-ro-next">Yeni el dağıt</button>' : '<button class="secondary" type="button" disabled>Oda sahibi yeni eli dağıtacak…</button>') + '</div>';
     modal(html);
     var hero = fin || v.players[v.me];
     drawHeadIcon($('win-av'), hero.avatar, { expr: fin ? 'happy' : 'sad' });
@@ -900,66 +1142,125 @@
     if ($('btn-ro-next')) $('btn-ro-next').onclick = function () { closeModal(); self.rack = null; self.nextRound(); };
   };
 
-  // ---- ıstakada sürükle-bırak ----
-  var tdrag = null;
-  $('hand').addEventListener('pointerdown', function (e) {
-    if (!G || G.kind !== 'okey') return;
-    var el = e.target.closest('.tile'); if (!el || el.classList.contains('ghost')) return;
-    tdrag = { el: el, id: +el.dataset.id, x0: e.clientX, y0: e.clientY, on: false, pid: e.pointerId };
-  });
-  window.addEventListener('pointermove', function (e) {
-    if (!tdrag || e.pointerId !== tdrag.pid) return;
-    var dx = e.clientX - tdrag.x0, dy = e.clientY - tdrag.y0;
-    if (!tdrag.on && dx * dx + dy * dy > 64) {
-      tdrag.on = true;
-      var gh = tdrag.el.cloneNode(true); gh.classList.add('ghost'); gh.classList.remove('sel');
-      gh.style.setProperty('--tw', getComputedStyle(document.querySelector('.rack')).getPropertyValue('--tw'));
-      document.body.appendChild(gh); tdrag.gh = gh; tdrag.el.style.opacity = '.3';
-      var r = tdrag.el.getBoundingClientRect(); tdrag.w = r.width; tdrag.h = r.height;
+  // ---------- ıstakada / masadan sürükle-bırak ----------
+  function startTileDrag(src, e) {
+    G.drag = src;
+    var gh = document.createElement('div');
+    gh.className = 'tile ghost';
+    gh.style.backgroundImage = 'url(' + TL.url(src.face || null) + ')';
+    var rk = document.querySelector('.rack');
+    var tw = rk ? getComputedStyle(rk).getPropertyValue('--tw') : '44px';
+    gh.style.setProperty('--tw', tw);
+    if (src.ids && src.ids.length > 1) gh.setAttribute('data-n', src.ids.length);
+    document.body.appendChild(gh);
+    src.gh = gh; src.w = parseFloat(tw) || 44; src.h = src.w * 1.4;
+    if (src.ids) G.renderRack();
+    moveTileDrag(e);
+  }
+  function rackSlotAt(x, y) {
+    var el = document.elementFromPoint(x, y);
+    var slot = el && el.closest && el.closest('.slot');
+    return slot ? +slot.dataset.slot : null;
+  }
+  function moveTileDrag(e) {
+    var d = G.drag; if (!d) return;
+    d.gh.style.transform = 'translate(' + (e.clientX - d.w / 2) + 'px,' + (e.clientY - d.h / 2) + 'px) rotate(' + Math.max(-0.3, Math.min(0.3, (e.clientX - d.x0) / 800)) + 'rad) scale(1.12)';
+    var slot = rackSlotAt(e.clientX, e.clientY);
+    if (slot != null && slot !== d.lastSlot) {
+      d.lastSlot = slot;
+      var base = d.base || G.rack;
+      var ids = d.ids || ['__in'];
+      var prev = insertAt(base, slot, ids);
+      if (prev) { d.preview = prev; G.renderRack(prev.map(function (id) { return id === '__in' ? null : id; })); }
     }
-    if (!tdrag.on) return;
-    e.preventDefault();
-    tdrag.gh.style.transform = 'translate(' + (e.clientX - tdrag.w / 2) + 'px,' + (e.clientY - tdrag.h / 2) + 'px)';
-    document.querySelectorAll('.slot.drop').forEach(function (s) { s.classList.remove('drop'); });
-    var under = document.elementFromPoint(e.clientX, e.clientY);
-    var slot = under && under.closest && under.closest('.slot');
-    if (slot) slot.classList.add('drop');
+    if (slot == null && d.lastSlot != null) { d.lastSlot = null; d.preview = null; G.renderRack(d.base || G.rack); }
     var sr = $('scene').getBoundingClientRect(), h = G.scene.hitTest(e.clientX - sr.left, e.clientY - sr.top);
     G.scene.meldHighlight = h && h.type === 'meld' ? h.meld : null;
     G.scene.targeting = h && h.type === 'player' && h.pid !== G.me ? [h.pid] : null;
-    tdrag.gh.classList.toggle('ok', !slot && e.clientY < document.querySelector('.rack').getBoundingClientRect().top);
-  }, { passive: false });
-  window.addEventListener('pointerup', function (e) {
-    if (!tdrag || e.pointerId !== tdrag.pid) return;
-    var d = tdrag; tdrag = null;
-    if (!d.on) return;
-    d.gh.remove(); d.el.style.opacity = '';
-    document.querySelectorAll('.slot.drop').forEach(function (s) { s.classList.remove('drop'); });
-    G._suppressClick = Date.now();
+    var rk = document.querySelector('.rack');
+    var above = rk && e.clientY < rk.getBoundingClientRect().top - 10;
+    d.gh.classList.toggle('ok', !!above);
+    // dumanda el akışı (şaşırtmaca)
+    var fog = G.view.players.some(function (p) { return p.smoking; });
+    if (d.ids && fog && above) { d.streaming = true; G.streamHand(e.clientX, e.clientY, true); }
+    else if (d.streaming && !above) { d.streaming = false; G.streamHand(e.clientX, e.clientY, false); }
+  }
+  function endTileDrag(e) {
+    var d = G.drag; G.drag = null;
+    if (!d) return;
+    d.gh.remove();
     G.scene.meldHighlight = null; G.scene.targeting = null;
+    G._suppressClick = Date.now();
+    if (d.streaming) G.streamHand(e.clientX, e.clientY, false);
     var v = G.view, me = v.players[v.me];
-    var under = document.elementFromPoint(e.clientX, e.clientY);
-    var slot = under && under.closest && under.closest('.slot');
-    if (slot) {
-      var to = +slot.dataset.slot, from = G.rack.indexOf(d.id);
-      if (from >= 0 && to !== from) { var tmp = G.rack[to]; G.rack[to] = d.id; G.rack[from] = tmp; S.tile(); }
-      G.renderRack(); G.renderOkeyActions();
+    var slot = rackSlotAt(e.clientX, e.clientY);
+    if (slot != null) {
+      if (d.incoming) {
+        // desteden/yandan ıstakada seçilen yere al
+        G.pendingSlot = slot;
+        G.act({ type: 'draw', from: d.incoming });
+        G.renderRack();
+        return;
+      }
+      var res = insertAt(d.base, slot, d.ids);
+      if (res) { G.rack = res; S.tile(); }
+      G.renderRack(); G.renderOkeyActions(); G.renderCheatBar();
       return;
     }
-    var rackTop = document.querySelector('.rack').getBoundingClientRect().top;
-    if (e.clientY > rackTop) { G.renderRack(); return; }
-    var sr = $('scene').getBoundingClientRect(), h = G.scene.hitTest(e.clientX - sr.left, e.clientY - sr.top);
-    if (me.smoking && h && (h.type === 'deck' || (h.type === 'player' && h.pid !== G.me))) { G.act({ type: 'steal', tile: d.id, from: h.type === 'deck' ? 'deck' : h.pid }); G.sel = []; return; }
-    if (h && h.type === 'player' && v.rules.esli && v.players[(v.me + 2) % 4] && v.players[(v.me + 2) % 4].id === h.pid) { G.act({ type: 'foot', tile: d.id }); return; }
-    if (h && h.type === 'meld') { G.act({ type: 'add', meld: h.meld, tiles: [d.id] }); return; }
-    if (v.turn === v.me && v.phase === 'play') { G.act({ type: 'discard', tile: d.id }); G.sel = []; return; }
-    G.hint(v.turn === v.me ? 'Önce taş çekmelisin.' : 'Sıranı bekle; ama ıstakanı düzenleyebilirsin.', false);
+    if (d.incoming) { G.renderRack(); return; }
     G.renderRack();
+    var rk = document.querySelector('.rack');
+    if (rk && e.clientY > rk.getBoundingClientRect().top) return;
+    var sr = $('scene').getBoundingClientRect(), h = G.scene.hitTest(e.clientX - sr.left, e.clientY - sr.top);
+    var one = d.ids.length === 1 ? d.ids[0] : null;
+    if (me.smoking && one != null && h && (h.type === 'deck' || (h.type === 'player' && h.pid !== G.me))) { G.act({ type: 'steal', tile: one, from: h.type === 'deck' ? 'deck' : h.pid }); G.sel = []; return; }
+    if (one != null && h && h.type === 'player' && v.rules.esli && v.players[(v.me + 2) % 4] && v.players[(v.me + 2) % 4].id === h.pid) { G.act({ type: 'footStart', tile: one }); return; }
+    if (h && h.type === 'meld') { G.act({ type: 'add', meld: h.meld, tiles: d.ids.slice() }); G.sel = []; return; }
+    if (one != null && v.turn === v.me && v.phase === 'play') { G.act({ type: 'discard', tile: one }); G.sel = []; return; }
+    var fog = v.players.some(function (p) { return p.smoking; });
+    if (fog) G.hint(me.smoking ? 'Hedef yok: sadece şaşırtmaca yaptın.' : 'Yalnızca nargile içen çalabilir; ama el hareketin herkesi şaşırttı!', false);
+    else G.hint(v.turn === v.me ? (v.phase === 'draw' ? 'Önce taş al.' : 'Birden fazla taşı atamazsın.') : 'Sıranı bekle; ama ıstakanı düzenleyebilirsin.', false);
+  }
+  $('hand').addEventListener('pointerdown', function (e) {
+    if (!G || G.kind !== 'okey' || G.isYanci()) return;
+    var el = e.target.closest('.tile'); if (!el) return;
+    var id = +el.dataset.id;
+    G._pd = { id: id, x0: e.clientX, y0: e.clientY, pid: e.pointerId };
+  });
+  $('scene').addEventListener('pointerdown', function (e) {
+    if (!G || G.kind !== 'okey' || G.isYanci()) return;
+    var v = G.view; if (!v || v.turn !== v.me || v.phase !== 'draw') return;
+    var sr = $('scene').getBoundingClientRect(), h = G.scene.hitTest(e.clientX - sr.left, e.clientY - sr.top);
+    if (!h || (h.type !== 'deck' && h.type !== 'discardTake')) return;
+    var n = v.players.length, prev = (((v.me - v.dir) % n) + n) % n;
+    G._pd = { incoming: h.type === 'deck' ? 'deck' : 'discard', face: h.type === 'deck' ? null : v.discards[prev].top.slice(-1)[0], x0: e.clientX, y0: e.clientY, pid: e.pointerId };
+  });
+  window.addEventListener('pointermove', function (e) {
+    if (!G || G.kind !== 'okey') return;
+    if (G._pd && e.pointerId === G._pd.pid && !G.drag) {
+      var dx = e.clientX - G._pd.x0, dy = e.clientY - G._pd.y0;
+      if (dx * dx + dy * dy > 49) {
+        var pd = G._pd; G._pd = null;
+        if (pd.incoming) startTileDrag({ incoming: pd.incoming, face: pd.face, x0: pd.x0 }, e);
+        else {
+          var ids = G.sel.indexOf(pd.id) >= 0 && G.sel.length > 1 ? G.rack.filter(function (x) { return G.sel.indexOf(x) >= 0; }) : [pd.id];
+          var base = G.rack.map(function (x) { return ids.indexOf(x) >= 0 ? null : x; });
+          startTileDrag({ ids: ids, base: base, face: G.tileById(pd.id), x0: pd.x0 }, e);
+        }
+      }
+    }
+    if (G.drag) { e.preventDefault(); moveTileDrag(e); }
+  }, { passive: false });
+  window.addEventListener('pointerup', function (e) {
+    if (!G || G.kind !== 'okey') return;
+    G._pd = null;
+    if (G.drag) endTileDrag(e);
   });
 
   // ---- oyun ekranı olayları ----
   $('actions').addEventListener('click', function (e) { var b = e.target.closest('[data-act]'); if (b && G) { if (G.kind === 'okey') G.okeyAction(b.dataset.act); else G.onAction(b.dataset.act); } });
-  $('foot-banner').addEventListener('click', function (e) { var b = e.target.closest('[data-act]'); if (b && G) G.okeyAction(b.dataset.act); });
+  $('cheat-bar').addEventListener('click', function (e) { var b = e.target.closest('[data-act]'); if (b && G && !b.disabled) G.okeyAction(b.dataset.act); });
+  $('btn-under-close').addEventListener('click', function () { if (G) G.closeUnder(); });
   // ---- kartı sürükleyerek atma ----
   var drag = null;
   $('hand').addEventListener('pointerdown', function (e) {
@@ -1015,10 +1316,10 @@
       var tl = e.target.closest('.tile'); if (!tl || !G.view) return;
       if (G._suppressClick && Date.now() - G._suppressClick < 300) return;
       var tid = +tl.dataset.id;
-      if (G.view.footIncoming) { G.act({ type: 'footReturn', tile: tid }); return; }
+      if (G.isYanci()) return;
       var k = G.sel.indexOf(tid);
       if (k >= 0) G.sel.splice(k, 1); else G.sel.push(tid);
-      S.tile(); G.renderRack(); G.renderOkeyActions();
+      S.tile(); G.renderRack(); G.renderOkeyActions(); G.renderCheatBar();
       return;
     }
     var b = e.target.closest('.card'); if (!b || !G || !G.view) return;
@@ -1036,7 +1337,7 @@
   $('hand').addEventListener('dblclick', function (e) {
     if (G && G.kind === 'okey') {
       var tl = e.target.closest('.tile'); if (!tl) return;
-      var v = G.view; if (v.turn === v.me && v.phase === 'play') { G.act({ type: 'discard', tile: +tl.dataset.id }); G.sel = []; }
+      var v = G.view; if (!G.isYanci() && v.turn === v.me && v.phase === 'play') { G.act({ type: 'discard', tile: +tl.dataset.id }); G.sel = []; }
       return;
     }
     var b = e.target.closest('.card'); if (!b || !G) return;
@@ -1057,9 +1358,11 @@
     if (h.type === 'radio') { var on = S.toggleMusic(); toast(on ? '📻 Radyo açıldı: kahvehane sazı' : '📻 Radyo kapandı'); return; }
     if (G.kind === 'okey') {
       var v = G.view, myT = v.turn === v.me;
-      if (h.type === 'nargile') { if (v.rules.hile) G.okeyAction('smoke'); return; }
+      if (h.type === 'nargile') { if (v.rules.hile && !G.isYanci()) G.okeyAction('smoke'); return; }
       if (h.type === 'deck' && myT && v.phase === 'draw') { G.act({ type: 'draw', from: 'deck' }); return; }
-      if (h.type === 'deck' && v.players[v.me].smoking && G.sel.length === 1) { G.okeyAction('stealDeck'); return; }
+      if (h.type === 'zone') { G.showZone(h.owner); return; }
+      if (G.isYanci()) return;
+      if (h.type === 'deck' && v.players[v.me].smoking && G.sel.length === 1) { G.act({ type: 'steal', tile: G.sel[0], from: 'deck' }); G.sel = []; return; }
       if (h.type === 'discardTake') { G.act({ type: 'draw', from: 'discard' }); return; }
       if (h.type === 'meld' && G.sel.length) { G.act({ type: 'add', meld: h.meld, tiles: G.sel.slice() }); G.sel = []; return; }
       if (h.type === 'player' && v.players[v.me].smoking && G.sel.length === 1 && h.pid !== G.me) { G.act({ type: 'steal', tile: G.sel[0], from: h.pid }); G.sel = []; return; }
@@ -1073,14 +1376,22 @@
     if (!G) return;
     var r = sceneCv.getBoundingClientRect();
     var h = G.scene.hitTest(e.clientX - r.left, e.clientY - r.top);
-    var pointer = h && ((h.type === 'deck' && G.scene.deckActive) || (h.type === 'player' && G.targetMode) || h.type === 'myglass' || h.type === 'cat' || h.type === 'radio' || h.type === 'nargile' || h.type === 'discardTake' || (h.type === 'deck' && G.kind === 'okey' && G.scene.deckActive) || (h.type === 'meld' && G.sel && G.sel.length));
+    var pointer = h && ((h.type === 'deck' && G.scene.deckActive) || (h.type === 'player' && G.targetMode) || h.type === 'myglass' || h.type === 'cat' || h.type === 'radio' || h.type === 'nargile' || h.type === 'discardTake' || (h.type === 'deck' && G.kind === 'okey' && G.scene.deckActive) || (h.type === 'meld' && G.sel && G.sel.length) || h.type === 'zone');
     sceneCv.style.cursor = pointer ? 'pointer' : 'default';
   });
   $('target-chips').addEventListener('click', function (e) { var b = e.target.closest('[data-pid]'); if (b && G) G.endTarget(b.dataset.pid); });
   $('btn-cancel-target').addEventListener('click', function () { if (G) G.endTarget(null); });
   document.addEventListener('keydown', function (e) {
     if (!G) return;
-    if (e.key === 'Escape') { if (G.targetMode) G.endTarget(null); closeModal(); }
+    if (e.key === 'Escape') { if (G.targetMode) G.endTarget(null); closeModal(); if (G.closeUnder) G.closeUnder(); }
+    if (G.kind === 'okey' && G.view && !G.isYanci()) {
+      var tag = (e.target && e.target.tagName) || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.key === 'Enter' && G._openConfirm && !$('modal').classList.contains('hidden')) { e.preventDefault(); G._openConfirm(); G._openConfirm = null; return; }
+      var map = { ' ': 'guard', f: 'fan', e: 'peek', n: 'smoke', q: 'accuse', t: 'tea', a: 'foot' };
+      var k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (map[k] && G.view.rules.hile && !e.repeat) { e.preventDefault(); G.okeyAction(map[k]); return; }
+    }
     if (e.key === ' ' && G.view && G.view.phase === 'challenge' && G.view.challenge.pid !== G.view.me) { e.preventDefault(); G.onAction('challenge'); }
   });
   $('btn-sound').addEventListener('click', function () { S.setMuted(!S.isMuted()); $('btn-sound').textContent = S.isMuted() ? '🔇' : '🔊'; });
@@ -1125,9 +1436,18 @@
     var sess = G;
     var ENG = okey ? OK : E;
     host = new (okey ? KH.OkeyHost : KH.GameHost)({
-      players: players, rules: Object.assign({}, okey ? okeyRules : rules),
-      onUpdate: function (events, h) { sess.receive({ view: h.viewFor(clientId), events: ENG.eventsFor(events, clientId) }); }
+      players: players, rules: Object.assign({}, okey ? okeyRules : rules), npcYanci: okey && okeyRules.hile,
+      onUpdate: function (events, h) { sess.receive({ view: h.viewFor(clientId), events: ENG.eventsFor(events, clientId) }); },
+      onStream: function (m) { sess.onStream(m); }
     });
+    if (okey) {
+      sess.sendStream = function (m) {
+        if (m.t === 'hand') host.handIn(clientId, m.a, m.r, m.on);
+        else if (m.t === 'foot') host.footIn(clientId, m.a, m.r);
+        else if (m.t === 'footRet') host.footRet(clientId, m.tile);
+      };
+      sess.fxAs = function (pid, kind) { if (kind === 'cay') host.dispatch({ type: 'tea', pid: pid }); else sess.scene.fx(pid, kind); };
+    }
     sess.onNextRound = function () { host.startRound(); };
     window.__KH.host = host;
     sess.sendEmote = function (t) { sess.emote(clientId, t); };
@@ -1157,6 +1477,12 @@
         (isHost && m.pid !== clientId ? '<button class="ghost small kick" type="button" data-kick="' + esc(m.pid) + '">✕</button>' : '') + '</div>';
     }).join('');
     for (var k = lobby.members.length; k < maxP; k++) html += '<div class="seat empty">Boş sandalye</div>';
+    var ys = lobby.yancis || [];
+    if (ys.length || lobby.role === 'yanci') {
+      var nameOf = function (pid) { var mm = lobby.members.filter(function (x) { return x.pid === pid; })[0]; return mm ? mm.name : '?'; };
+      html += '<div class="seat yanci-panel" style="grid-column:1/-1;text-align:left;min-height:0">👀 <b>Yancılar:</b> ' + (ys.map(function (y) { return esc(y.name) + ' → ' + esc(nameOf(y.patron)) + '’in yanında'; }).join(' · ') || '—') +
+        (lobby.role === 'yanci' ? '<br>Kimin yanına oturacaksın? <select id="y-patron">' + lobby.members.map(function (mm) { return '<option value="' + esc(mm.pid) + '"' + (mm.pid === lobby.myPatron ? ' selected' : '') + '>' + esc(mm.name) + '</option>'; }).join('') + '</select>' : '') + '</div>';
+    }
     $('lobby-seats').innerHTML = html;
     $('lobby-seats').querySelectorAll('canvas[data-av]').forEach(function (cv) { drawHeadIcon(cv, lobby.members[+cv.dataset.av].avatar); });
     $('lobby-host-tools').style.display = isHost ? '' : 'none';
@@ -1172,7 +1498,10 @@
 
   function broadcastLobby() {
     if (!lobby || lobby.role !== 'host' || !net) return;
-    net.broadcast({ t: 'lobby', code: lobby.code, mode: lobby.mode, members: lobbyMembersPublic(), rules: lobby.rules, hostPid: lobby.hostPid });
+    var lm = { t: 'lobby', code: lobby.code, mode: lobby.mode, members: lobbyMembersPublic(), rules: lobby.rules, hostPid: lobby.hostPid, yancis: (lobby.yancis || []).map(function (y) { return { pid: y.pid, name: y.name, patron: y.patron }; }) };
+    net.broadcast(lm);
+    // bağlantının 'open' olayı veriden sonra gelirse listede olmayabilir: doğrudan da gönder
+    lobby.members.concat(lobby.yancis || []).forEach(function (m) { if (m.conn && net.conns.indexOf(m.conn) < 0) net.send(m.conn, lm); });
     renderLobby();
   }
 
@@ -1208,6 +1537,8 @@
     if (!lobby || !m || !m.t) return;
     if (m.t === 'hello') {
       var existing = lobby.members.filter(function (x) { return x.pid === m.clientId; })[0];
+      var full = lobby.members.length >= (lobby.mode === 'okey' ? 4 : 6);
+      if (!existing && lobby.mode === 'okey' && (m.role === 'yanci' || lobby.started || full)) { addYanci(conn, m); return; }
       if (lobby.started) {
         if (!existing) { net.send(conn, { t: 'reject', msg: 'Bu masada oyun başladı. Bir sonraki odaya!' }); return; }
         existing.conn = conn; existing.online = true;
@@ -1226,14 +1557,26 @@
       broadcastLobby();
       return;
     }
+    var ym = (lobby.yancis || []).filter(function (y) { return y.conn === conn; })[0];
+    if (ym) { hostYanciMsg(ym, m); return; }
     var mem = memberByConn(conn);
     if (!mem) return;
+    if (m.t === 's' && lobby.started && lobby.host && lobby.host.kind === 'okey' && m.m) {
+      var sm = m.m;
+      if (sm.t === 'hand') lobby.host.handIn(mem.pid, +sm.a || 0, Math.min(1.3, +sm.r || 0), !!sm.on);
+      else if (sm.t === 'foot') lobby.host.footIn(mem.pid, +sm.a || 0, +sm.r || 0);
+      else if (sm.t === 'footRet') lobby.host.footRet(mem.pid, sm.tile);
+      return;
+    }
     if (m.t === 'act' && lobby.started && lobby.host) {
       var a = Object.assign({}, m.a, { pid: mem.pid });
-      if (a.type === 'resolveChallenge') return;
+      delete a.sys; delete a.yanci; delete a.now;
+      var ALLOWED = lobby.host.kind === 'okey' ? ['draw', 'open', 'meld', 'add', 'discard', 'show', 'smoke', 'steal', 'guard', 'fan', 'peek', 'tea', 'footStart', 'accuse'] : ['play', 'draw', 'pass', 'accept', 'bluff', 'challenge', 'knock', 'catch'];
+      if (ALLOWED.indexOf(a.type) < 0) return;
       var r = lobby.host.dispatch(a);
       if (!r.ok) net.send(conn, { t: 'err', msg: r.error });
     } else if (m.t === 'fx' && (m.kind === 'sip' || m.kind === 'cay')) {
+      if (m.kind === 'cay' && lobby.host && lobby.host.kind === 'okey') { lobby.host.dispatch({ type: 'tea', pid: mem.pid }); return; }
       if (G) G.scene.fx(mem.pid, m.kind);
       net.conns.forEach(function (c) { if (c !== conn) net.send(c, { t: 'fx', pid: mem.pid, kind: m.kind }); });
     } else if (m.t === 'emote') {
@@ -1243,7 +1586,47 @@
     }
   }
 
+  // ---- yancılar (oda sahibi) ----
+  function yanciList() { return (lobby.yancis || []).map(function (y) { return { id: y.pid, name: y.name, avatar: y.avatar, patron: y.patron }; }); }
+  function sendYanciState(y, events) {
+    var h = lobby.host; if (!h || !h.state) return;
+    var v = h.viewFor(y.patron);
+    v.yanciMe = { id: y.pid, patron: y.patron };
+    net.send(y.conn, { t: 'state', view: v, events: events ? OK.eventsFor(events, y.patron) : [], resync: !events });
+  }
+  function addYanci(conn, m) {
+    lobby.yancis = lobby.yancis || [];
+    var y = lobby.yancis.filter(function (x) { return x.pid === m.clientId; })[0];
+    if (!y) { y = { pid: m.clientId, name: String(m.name || 'Yancı').slice(0, 18), avatar: A.normalize(m.avatar), patron: lobby.hostPid }; lobby.yancis.push(y); }
+    y.conn = conn;
+    net.send(conn, { t: 'yanciOk', patron: y.patron });
+    if (lobby.started && lobby.host) { lobby.host.setYancis(yanciList()); net.send(conn, { t: 'start', code: lobby.code, kind: 'okey', yanci: true }); sendYanciState(y, null); }
+    toast('👀 ' + y.name + ' yancı olarak geldi.');
+    broadcastLobby();
+  }
+  function hostYanciMsg(y, m) {
+    var h = lobby.host;
+    if (m.t !== 'yact') return;
+    if (m.kind === 'patron') {
+      var ok = lobby.members.some(function (x) { return x.pid === m.patron; });
+      if (ok) { y.patron = m.patron; if (h) { h.setYancis(yanciList()); sendYanciState(y, null); } broadcastLobby(); }
+      return;
+    }
+    if (!h || !h.state) return;
+    if (m.kind === 'tost') { h.stream({ t: 'fx', kind: 'tost', pid: y.patron, by: y.name, yid: y.pid }); }
+    else if (m.kind === 'whisper') {
+      var text = String(m.text || '').slice(0, 60);
+      h.stream({ t: 'whisper', to: y.patron, from: y.name, yid: y.pid, text: text });
+      h.stream({ t: 'fx', kind: 'whisper', yid: y.pid, pid: y.patron });
+    } else if (m.kind === 'accuse') {
+      var r = h.yanciAccuse(y.pid, m.target);
+      if (!r.ok) net.send(y.conn, { t: 'err', msg: r.error });
+    }
+  }
+
   function hostOnClose(conn) {
+    var yc = lobby && (lobby.yancis || []).filter(function (y) { return y.conn === conn; })[0];
+    if (yc) { lobby.yancis = lobby.yancis.filter(function (y) { return y !== yc; }); if (lobby.host && lobby.host.setYancis) lobby.host.setYancis(yanciList()); broadcastLobby(); return; }
     var mem = memberByConn(conn);
     if (!mem || !lobby) return;
     mem.conn = null;
@@ -1294,27 +1677,40 @@
         lobby.members.forEach(function (m) {
           if (m.conn) net.send(m.conn, { t: 'state', view: h.viewFor(m.pid), events: ENG.eventsFor(events, m.pid) });
         });
-      }
+        (lobby.yancis || []).forEach(function (y) { if (y.conn) sendYanciState(y, events); });
+      },
+      onStream: function (m) { sess.onStream(m); net.broadcast({ t: 'stream', m: m }); }
     });
+    if (okeyL) {
+      host.setYancis(yanciList());
+      sess.sendStream = function (m) {
+        if (m.t === 'hand') host.handIn(clientId, m.a, m.r, m.on);
+        else if (m.t === 'foot') host.footIn(clientId, m.a, m.r);
+        else if (m.t === 'footRet') host.footRet(clientId, m.tile);
+      };
+    }
     sess.onNextRound = function () { host.startRound(); };
     sess.sendEmote = function (t) { net.broadcast({ t: 'emote', pid: clientId, text: t }); sess.emote(clientId, t); };
     sess.onExit = function () { leaveOnline(null); };
-    sess.fxAs = function (pid, kind) { if (sess.scene.fx(pid, kind) !== false) net.broadcast({ t: 'fx', pid: pid, kind: kind }); };
+    sess.fxAs = function (pid, kind) {
+      if (okeyL && kind === 'cay') { host.dispatch({ type: 'tea', pid: pid }); return; }
+      if (sess.scene.fx(pid, kind) !== false) net.broadcast({ t: 'fx', pid: pid, kind: kind });
+    };
     sess.startAmbient(lobby.members.filter(function (m) { return m.isBot; }).map(function (m) { return m.pid; }));
     C.ready().then(function () { host.startRound(); });
   });
 
   // ---- misafir ----
-  function joinRoom(code) {
+  function joinRoom(code, asYanci) {
     S.unlock();
     code = KH.Net.normCode(code);
     if (code.length < 4) { toast('Geçerli bir oda kodu gir.', true); return; }
     if (!KH.Net.available()) { toast('Online oyun için PeerJS yüklenemedi. İnternet bağlantını kontrol et.', true); return; }
-    lobby = { role: 'guest', code: code, members: [], rules: Object.assign({}, rules), hostPid: null };
+    lobby = { role: asYanci ? 'yanci' : 'guest', code: code, members: [], rules: Object.assign({}, rules), hostPid: null };
     show('lobby'); renderLobby();
     $('lobby-status').textContent = 'Odaya bağlanılıyor…';
     net = KH.Net.join(code, {
-      onOpen: function () { net.send({ t: 'hello', clientId: clientId, name: myName(), avatar: profile.avatar }); },
+      onOpen: function () { net.send({ t: 'hello', clientId: clientId, name: myName(), avatar: profile.avatar, role: asYanci ? 'yanci' : 'player' }); },
       onData: guestOnData,
       onClose: function () { leaveOnline('Oda sahibiyle bağlantı koptu.'); },
       onError: function (msg) { leaveOnline(msg); }
@@ -1324,20 +1720,33 @@
   function guestOnData(m) {
     if (!m || !m.t || !lobby) return;
     if (m.t === 'lobby') {
-      lobby.members = m.members; lobby.rules = m.rules; lobby.hostPid = m.hostPid; lobby.code = m.code; lobby.mode = m.mode || 'kart';
+      lobby.members = m.members; lobby.rules = m.rules; lobby.hostPid = m.hostPid; lobby.code = m.code; lobby.mode = m.mode || 'kart'; lobby.yancis = m.yancis || [];
+      var mine = lobby.yancis.filter(function (y) { return y.pid === clientId; })[0];
+      if (mine) { lobby.role = 'yanci'; lobby.myPatron = mine.patron; }
       if (!G) { show('lobby'); renderLobby(); }
     } else if (m.t === 'reject') {
       leaveOnline(m.msg);
+    } else if (m.t === 'yanciOk') {
+      lobby.role = 'yanci'; lobby.myPatron = m.patron;
+      toast('👀 Yancı olarak oturdun. Lobide kimin yanına geçeceğini seçebilirsin.');
+      renderLobby();
+    } else if (m.t === 'stream') {
+      if (G && G.onStream) G.onStream(m.m);
     } else if (m.t === 'start') {
       if (!G) {
-        G = new GameSession({ mode: 'guest', me: clientId, kind: m.kind || lobby.mode || 'kart', sendAction: function (a) { net.send({ t: 'act', a: a }); return { ok: true }; } });
+        var yanciMode = lobby.role === 'yanci' || m.yanci;
+        G = new GameSession({ mode: yanciMode ? 'yanci' : 'guest', me: clientId, kind: m.kind || lobby.mode || 'kart',
+          sendAction: function (a) { if (yanciMode) return { ok: false, error: 'Yancılar taş oynayamaz.' }; net.send({ t: 'act', a: a }); return { ok: true }; },
+          sendStream: function (sm) { if (!yanciMode) net.send({ t: 's', m: sm }); },
+          yAct: function (a) { net.send(Object.assign({ t: 'yact' }, a)); } });
         $('hud-mode').textContent = 'Oda ' + lobby.code;
         G.sendEmote = function (t) { net.send({ t: 'emote', text: t }); };
         G.fxAs = function (pid, kind) { if (G.scene.fx(pid, kind) !== false) net.send({ t: 'fx', kind: kind }); };
         G.onExit = function () { leaveOnline(null); };
       }
     } else if (m.t === 'state') {
-      if (!G) guestOnData({ t: 'start', kind: m.view && m.view.kind === 'okey' ? 'okey' : 'kart' });
+      if (!G) guestOnData({ t: 'start', kind: m.view && m.view.kind === 'okey' ? 'okey' : 'kart', yanci: !!(m.view && m.view.yanciMe) });
+      if (m.view && m.view.yanciMe) { G.me = m.view.yanciMe.patron; G.rack = G.view && G.view.players[G.view.me] && G.view.players[G.view.me].id === m.view.yanciMe.patron ? G.rack : null; }
       if (m.events && m.events.some(function (e) { return e.t === 'deal'; })) C.ready();
       G.receive({ view: m.view, events: m.events, resync: m.resync });
     } else if (m.t === 'err') {
@@ -1351,6 +1760,10 @@
 
   $('btn-host').addEventListener('click', startHosting);
   $('btn-join').addEventListener('click', function () { joinRoom($('join-code').value); });
+  $('btn-join-yanci').addEventListener('click', function () { joinRoom($('join-code').value, true); });
+  $('lobby-seats').addEventListener('change', function (e) {
+    if (e.target.id === 'y-patron' && net && lobby && lobby.role === 'yanci') { lobby.myPatron = e.target.value; net.send({ t: 'yact', kind: 'patron', patron: e.target.value }); }
+  });
   $('join-code').addEventListener('keydown', function (e) { if (e.key === 'Enter') joinRoom($('join-code').value); });
   $('btn-leave-lobby').addEventListener('click', function () { leaveOnline(null); });
   function inviteLink() { return location.origin + location.pathname + '?oda=' + (lobby && lobby.code); }

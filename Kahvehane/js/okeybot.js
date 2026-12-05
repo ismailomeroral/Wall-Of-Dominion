@@ -128,7 +128,7 @@
     var p = st.players[pidx];
     if (st.phase === 'over' || st.turn !== pidx) return null;
     var R = st.rules;
-    if (st.foot && st.foot.from === pidx) return null; // eş bekleniyor
+    if (st.footGames && st.footGames[pidx]) return null; // ayak masanın altında
     if (st.phase === 'draw') {
       var pv = O.prevIdx(st, pidx), pile = st.discards[pv], top = pile[pile.length - 1];
       if (top && !O.isJoker(st, top) && st.draw.length) {

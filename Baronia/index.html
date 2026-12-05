@@ -6,7 +6,7 @@
   <title>BARONIA — Lobi &amp; İstanbul Edisyonu</title>
   <link rel="icon" type="image/svg+xml" href="assets/icon.svg">
   <link rel="stylesheet" href="css/style.css">
-  <link rel="stylesheet" href="css/lobby.css?v=compact-profile-2">
+  <link rel="stylesheet" href="css/lobby.css?v=avatar-studio-5">
 </head>
 <body>
   <div class="lobby-bg-glow"></div>
@@ -32,7 +32,7 @@
           <h2 class="panel-title font-display">EMLAK PATRONU PROFİLİ</h2>
           <button type="button" id="btn-random-avatar" class="btn btn-ghost btn-sm">🎲 Rastgele</button>
         </div>
-        <p class="panel-sub">3/4 gölgeli patron portren hem üst oyuncu kartında hem de 3D piyonunda görünür.</p>
+        <p class="panel-sub">Portren oyuncu kartında ve 3D piyonunda görünür.</p>
 
         <div class="avatar-stage">
           <div id="avatar-preview" class="avatar-preview-box"></div>
@@ -42,57 +42,23 @@
           </div>
         </div>
 
-        <div class="customizer-group">
+        <div class="customizer-group pawn-color-group">
+          <span class="field-label">Piyon &amp; Kravat Rengi</span>
+          <div id="picker-bg" class="swatch-row"></div>
+          <p class="costume-hint">Aynı rengi seçen oyuncular olursa maçta farklı renk atanabilir.</p>
+        </div>
+
+        <!-- Kahvehane tarzı portre stüdyosu: sekmeler + canlı mini önizlemeli seçenekler -->
+        <div id="avatar-studio" class="av-studio"></div>
+
+        <div class="customizer-group saved-costume-group">
           <div class="saved-costume-heading">
             <span id="costume-label" class="field-label">Kayıtlı Kostümler</span>
             <button type="button" id="btn-save-costume" class="btn btn-ghost btn-sm">💾 Görünümü Kaydet</button>
           </div>
           <div id="picker-costume" class="saved-costume-list" role="group" aria-labelledby="costume-label"></div>
-          <p class="costume-hint">Kaydettiğin görünümü seçerek otomatik giyebilirsin.</p>
         </div>
 
-        <div class="customizer-grid">
-          <div class="customizer-group">
-            <span class="field-label">Piyon &amp; Kravat Rengi</span>
-            <div id="picker-bg" class="swatch-row"></div>
-            <p class="costume-hint">Piyon rengi maçta aynı seçimi yapan oyuncular arasında farklı atanabilir.</p>
-          </div>
-
-          <div class="customizer-group">
-            <span class="field-label">Ten Rengi</span>
-            <div id="picker-skin" class="swatch-row"></div>
-          </div>
-
-          <div class="customizer-group">
-            <span class="field-label">Gövde Tipi</span>
-            <div id="picker-body" class="chip-row"></div>
-          </div>
-
-          <div class="customizer-group">
-            <span class="field-label">Saç / Bıyık Rengi</span>
-            <div id="picker-hair-color" class="swatch-row"></div>
-          </div>
-
-          <div class="customizer-group customizer-group-wide">
-            <span class="field-label">Saç / Şapka</span>
-            <div id="picker-hair" class="chip-row"></div>
-          </div>
-
-          <div class="customizer-group customizer-group-wide">
-            <span class="field-label">Bakış &amp; Gözlük</span>
-            <div id="picker-eyes" class="chip-row"></div>
-          </div>
-
-          <div class="customizer-group">
-            <span class="field-label">İfade &amp; Sakal</span>
-            <div id="picker-mouth" class="chip-row"></div>
-          </div>
-
-          <div class="customizer-group">
-            <span class="field-label">Takım Elbise Rengi</span>
-            <div id="picker-shirt" class="swatch-row"></div>
-          </div>
-        </div>
       </div>
 
       <!-- Right: Room Create / Join & Active Roster -->
@@ -230,8 +196,8 @@
   <div id="toast-stack" class="toast-stack"></div>
 
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="js/avatar.js?v=avatar-options-4"></script>
+  <script src="js/avatar.js?v=avatar-studio-5"></script>
   <script src="js/network.js"></script>
-  <script src="js/lobby.js?v=compact-profile-3"></script>
+  <script src="js/lobby.js?v=avatar-studio-5"></script>
 </body>
 </html>

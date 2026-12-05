@@ -1,23 +1,48 @@
-/* Kahvehane — 101 Okey oyun yöneticisi (yerel ya da oda sahibinde) */
+/* Kahvehane — 101 Okey oyun yöneticisi (yerel ya da oda sahibinde)
+   Gerçek zamanlı parçalar burada: masa altı ayak oyunu simülasyonu, dumandaki silüet el akışı,
+   bot hırsız yolları, bot koruma/eğilme kararları ve bot yancılar.
+   Koordinatlar "kanonik kutupsal": a = açı (oyuncu j'nin yeri: PI/2 + j*2PI/n), r = 1 masa kenarı. */
 (function (root) {
   'use strict';
   var O = root.KH && root.KH.Okey ? root.KH.Okey : require('./okey.js');
   var OB = root.KH && root.KH.OkeyBot ? root.KH.OkeyBot : require('./okeybot.js');
+  var A = root.KH && root.KH.Avatar ? root.KH.Avatar : null;
 
+  var TAU = Math.PI * 2;
   function rand(a, b, rng) { return a + (rng || Math.random)() * (b - a); }
+  function xy(p) { return { x: p.r * Math.cos(p.a), z: p.r * Math.sin(p.a) }; }
+  function pol(x, z) { return { a: Math.atan2(z, x), r: Math.sqrt(x * x + z * z) }; }
+  function dist(p, q) { var a = xy(p), b = xy(q); return Math.sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z)); }
+  function angDiff(a, b) { var d = ((a - b) % TAU + TAU) % TAU; return d > Math.PI ? TAU - d : d; }
+
+  var NPC_YANCI = [
+    { name: 'Yancı Cevdet', av: { face: 'yuvarlak', skin: '#e2aa7c', hair: 'kisa', hairColor: '#3b2417', mustache: 'firca', hat: 'kasket', hatColor: '#3d5a3a', outfit: 'kazak', outfitColor: '#5a4636', innerColor: '#e8d6b0', body: 'gobek', mouth: 'sirit' } },
+    { name: 'Yancı Sabri', av: { face: 'uzun', skin: '#efbf94', hair: 'dazlak', hairColor: '#8d8a86', mustache: 'pala', glasses: 'kalin', outfit: 'hirka', outfitColor: '#405060', innerColor: '#f1ece1', body: 'zayif', mouth: 'duz', brows: 'gur' } }
+  ];
 
   function OkeyHost(opts) {
     this.kind = 'okey';
-    this.players = opts.players.map(function (p) { return Object.assign({ score: 0 }, p); });
+    this.players = opts.players.map(function (p) { return Object.assign({ score: 0, teaDebt: 0 }, p); });
     this.rules = Object.assign({}, O.DEFAULT_RULES, opts.rules || {});
     if (this.players.length !== 4) this.rules.esli = false;
     this.onUpdate = opts.onUpdate || function () {};
+    this.onStream = opts.onStream || function () {};
     this.speed = opts.speed || 1;
     this.rng = opts.rng || Math.random;
     this.state = null; this.timers = []; this.ambient = []; this.auto = {}; this.deadline = null; this.round = 0;
-    this.lastSmoke = {};
+    this.hands = {}; this.feet = {}; this.footRets = {}; this.contact = {}; this.cat = { a: 0, r: 0.4, ta: 1, tr: 0.5 };
+    this.yancis = [];
+    this.yanciReady = {};
+    this.lastWhisper = 0;
     var self = this;
     this.players.forEach(function (p) { if (p.isBot) self.auto[p.id] = true; });
+    if (opts.npcYanci && this.rules.hile) {
+      var human = this.players.filter(function (p) { return !p.isBot; })[0];
+      var bots = this.players.filter(function (p) { return p.isBot; });
+      var norm = A ? A.normalize : function (x) { return x; };
+      if (human) this.yancis.push({ id: 'npc-y1', name: NPC_YANCI[0].name, avatar: norm(NPC_YANCI[0].av), patron: human.id, npc: true });
+      if (bots.length) this.yancis.push({ id: 'npc-y2', name: NPC_YANCI[1].name, avatar: norm(NPC_YANCI[1].av), patron: bots[Math.floor(this.rng() * bots.length)].id, npc: true });
+    }
   }
 
   OkeyHost.prototype.now = function () { return Date.now(); };
@@ -33,18 +58,25 @@
   };
   OkeyHost.prototype.clearTimers = function () { this.timers.forEach(clearTimeout); this.timers = []; };
 
+  OkeyHost.prototype.seatAngle = function (i) { return Math.PI / 2 + i * TAU / this.state.players.length; };
+  OkeyHost.prototype.idx = function (pid) { return O.idxOf(this.state, pid); };
+
   OkeyHost.prototype.startRound = function () {
     this.clearTimers();
     this.round++;
     var prev = this.state;
-    var players = this.players.map(function (p, i) { return { id: p.id, name: p.name, avatar: p.avatar, isBot: p.isBot, score: prev ? prev.players[i].score : (p.score || 0) }; });
+    var players = this.players.map(function (p, i) {
+      return { id: p.id, name: p.name, avatar: p.avatar, isBot: p.isBot, score: prev ? prev.players[i].score : (p.score || 0), teaDebt: prev ? prev.players[i].teaDebt : (p.teaDebt || 0) };
+    });
     var start = prev && prev.winner != null ? prev.winner : null;
     this.state = O.createGame({ players: players, rules: this.rules, rng: this.rng, round: this.round, startIndex: start });
     var self = this;
     this.state.players.forEach(function (p) { p.connected = !(self.auto[p.id] && !p.isBot); });
+    this.feet = {}; this.contact = {}; this.footRets = {};
     this.emit([{ t: 'deal', round: this.round, handSize: 21, start: this.state.players[this.state.turn].id }]);
     this.schedule();
     if (!this.ambientOn) { this.ambientOn = true; this.ambientLoop(); }
+    if (!this.tick) this.tick = setInterval(function () { self.simTick(); }, 50);
   };
 
   OkeyHost.prototype.setAuto = function (pid, on) {
@@ -59,6 +91,11 @@
     Object.assign(this.players[i], patch);
     if (this.state) Object.assign(this.state.players[i], patch);
   };
+  OkeyHost.prototype.setYancis = function (list) {
+    var npc = this.yancis.filter(function (y) { return y.npc; });
+    this.yancis = npc.concat(list || []);
+    if (this.state) this.emit([]);
+  };
 
   OkeyHost.prototype.dispatch = function (action) {
     if (!this.state) return { ok: false, error: 'Oyun başlamadı.' };
@@ -66,17 +103,16 @@
     var r = O.apply(this.state, action);
     if (r.ok) {
       var self = this;
-      r.events.forEach(function (e) { if (e.t === 'smoke') self.lastSmoke[e.pid] = self.now(); if (e.t === 'foot' || e.t === 'footBack') self.lastSmoke[e.pid] = self.now(); });
       this.emit(r.events);
-      // hileye anlık tepki: botlar suçlayabilir
-      r.events.forEach(function (e) { if (e.t === 'smoke' || e.t === 'foot') self.botSuspicion(e.pid); });
-      var turnChanged = r.events.some(function (e) { return ['draw', 'discard', 'open', 'meld', 'add', 'show', 'roundEnd', 'turn', 'footBack', 'footIn'].indexOf(e.t) >= 0; });
-      if (turnChanged || action.type === 'footReturn') this.schedule();
+      r.events.forEach(function (e) { self.react(e); });
+      var turnChanged = r.events.some(function (e) { return ['draw', 'discard', 'open', 'meld', 'add', 'show', 'roundEnd', 'turn', 'footSwap', 'footEnd', 'footDrop', 'footCross', 'footCat', 'footSpill'].indexOf(e.t) >= 0; });
+      if (turnChanged) this.schedule();
     }
     return r;
   };
 
   OkeyHost.prototype.emit = function (events) { this.onUpdate(events, this); };
+  OkeyHost.prototype.stream = function (msg) { this.onStream(msg, this); };
 
   OkeyHost.prototype.viewFor = function (pid) {
     var s = this.state;
@@ -84,25 +120,16 @@
     v.timeLeft = this.deadline ? Math.max(0, this.deadline - Date.now()) / this.speed : null;
     v.timeTotal = this.deadlineTotal || null;
     v.auto = Object.assign({}, this.auto);
+    v.yancis = this.yancis.map(function (y) { return { id: y.id, name: y.name, avatar: y.avatar, patron: y.patron, npc: !!y.npc }; });
     return v;
   };
 
+  // ---------------- sıra / botlar ----------------
   OkeyHost.prototype.schedule = function () {
     this.clearTimers();
     this.deadline = null;
     var s = this.state, self = this, rng = this.rng;
     if (!s || s.phase === 'over') return;
-    // eşe gelen ayak altı taşı: bot hemen, insan 6 sn içinde geri verir
-    if (s.foot) {
-      var to = s.players[s.foot.to];
-      var giveBack = function () {
-        if (!self.state.foot) return;
-        var tp = self.state.players[self.state.foot.to];
-        var t = OB.chooseDiscard(self.state, self.state.foot.to, null);
-        self.dispatch({ type: 'footReturn', pid: tp.id, tile: t.id });
-      };
-      this.later(this.auto[to.id] ? rand(900, 1800, rng) : 6500, giveBack);
-    }
     var ap = s.players[s.turn];
     if (this.auto[ap.id]) {
       this.later(rand(s.phase === 'draw' ? 900 : 700, s.phase === 'draw' ? 1500 : 1300, rng), function () {
@@ -110,9 +137,10 @@
         if (!a) { self.later(800, function () { self.schedule(); }); return; }
         var r = self.dispatch(a);
         if (!r.ok) {
-          // güvenli geri dönüş: taş çek ya da en kötü taşı at
           var st = self.state, p = st.players[st.turn];
-          var fb = st.phase === 'draw' ? { type: 'draw', pid: p.id, from: 'deck' } : { type: 'discard', pid: p.id, tile: OB.chooseDiscard(st, st.turn, null).id };
+          var lock = st.footGames[st.turn] ? st.footGames[st.turn].tile : null;
+          var keep = {}; if (lock != null) keep[lock] = 1;
+          var fb = st.phase === 'draw' ? { type: 'draw', pid: p.id, from: 'deck' } : { type: 'discard', pid: p.id, tile: OB.chooseDiscard(st, st.turn, keep).id };
           var r2 = self.dispatch(fb);
           if (!r2.ok) self.later(1000, function () { self.schedule(); });
         }
@@ -125,61 +153,302 @@
       this.later(ms, function () {
         if (self.state.seq !== seq0) return;
         var st = self.state, p = st.players[st.turn];
+        var keep = {}; if (st.footGames[st.turn]) keep[st.footGames[st.turn].tile] = 1;
         if (st.phase === 'draw') self.dispatch({ type: 'draw', pid: p.id, from: 'deck', afk: true });
-        else self.dispatch({ type: 'discard', pid: p.id, tile: OB.chooseDiscard(st, st.turn, null).id, afk: true });
+        else self.dispatch({ type: 'discard', pid: p.id, tile: OB.chooseDiscard(st, st.turn, keep).id, afk: true });
       });
     }
   };
 
-  // Botların nargile/ayak altı/suçlama davranışları
-  OkeyHost.prototype.ambientLoop = function () {
-    var self = this;
-    this.later(rand(2500, 4500, this.rng), function () {
-      var s = self.state;
-      if (s && s.phase !== 'over' && s.rules.hile) {
-        var now = self.now();
-        s.players.forEach(function (p, i) {
-          if (!self.auto[p.id]) return;
-          var rng = self.rng;
-          if (now > p.smokeReady && rng() < 0.08) {
-            var r = self.dispatch({ type: 'smoke', pid: p.id });
-            if (r.ok && rng() < 0.45) {
-              // dumanın arkasında taş çal
-              self.later(rand(700, 2200, rng), function () {
-                var st = self.state; if (!st || st.phase === 'over') return;
-                var me = st.players[i];
-                var worst = OB.chooseDiscard(st, i, null);
-                var from = rng() < 0.5 ? 'deck' : st.players[(i + 1 + Math.floor(rng() * (st.players.length - 1))) % st.players.length].id;
-                if (from === me.id) from = 'deck';
-                self.dispatch({ type: 'steal', pid: me.id, tile: worst.id, from: from });
-              }, true);
-            }
-          }
-          if (s.rules.esli && !s.foot && rng() < 0.04 && p.hand.length > 2) {
-            var gift = OB.chooseDiscard(s, i, null);
-            self.dispatch({ type: 'foot', pid: p.id, tile: gift.id });
-          }
-        });
-      }
-      if (self.ambientOn) self.ambientLoop();
-    }, true);
+  // Olaylara anlık tepkiler (botlar, yancılar)
+  OkeyHost.prototype.react = function (e) {
+    var self = this, s = this.state, rng = this.rng;
+    if (!s || s.phase === 'over') return;
+    if (e.t === 'smoke') {
+      var si = this.idx(e.pid);
+      // dumanın içinde botlar da el sallar (şaşırtmaca)
+      s.players.forEach(function (p, i) {
+        if (i === si || !self.auto[p.id]) return;
+        if (rng() < 0.3) self.later(rand(300, 2200, rng), function () { self.botHandPath(i, null, true); }, true);
+      });
+      this.botSuspicion(e.pid, 0.18);
+    }
+    if (e.t === 'footStart') {
+      var fi = this.idx(e.pid), team = fi % 2;
+      this.feet[e.pid] = this.feet[e.pid] || this.home(fi);
+      s.players.forEach(function (p, i) {
+        if (!self.auto[p.id] || i % 2 === team) return;
+        if (rng() < 0.55) self.later(rand(600, 1600, rng), function () { if (self.state && self.state.phase !== 'over') self.dispatch({ type: 'peek', pid: p.id }); }, true);
+      });
+      this.botSuspicion(e.pid, 0.15);
+      this.yanciReact('foot', e);
+    }
+    if (e.t === 'accuse' || e.t === 'slap' || e.t === 'referee') this.hands = {};
   };
 
-  OkeyHost.prototype.botSuspicion = function (suspectPid) {
+  OkeyHost.prototype.botSuspicion = function (suspectPid, prob) {
     var self = this, s = this.state;
-    s.players.forEach(function (p) {
+    var si = this.idx(suspectPid);
+    s.players.forEach(function (p, i) {
       if (!self.auto[p.id] || p.id === suspectPid) return;
-      var si = O.idxOf(s, suspectPid);
-      if (s.rules.esli && si >= 0 && (O.idxOf(s, p.id) % 2) === (si % 2)) return; // eşini ele vermez
-      if (self.rng() < 0.22) {
-        self.later(rand(1500, 4600, self.rng), function () {
+      if (s.rules.esli && (i % 2) === (si % 2)) return; // eşini ele vermez
+      if (self.rng() < prob) {
+        self.later(rand(1800, 4600, self.rng), function () {
           if (self.state && self.state.phase !== 'over') self.dispatch({ type: 'accuse', pid: p.id, target: suspectPid });
         }, true);
       }
     });
   };
 
-  OkeyHost.prototype.destroy = function () { this.clearTimers(); this.ambient.forEach(clearTimeout); this.ambient = []; this.ambientOn = false; this.onUpdate = function () {}; };
+  // Bot dumanda elini uzatır: hedef null => şaşırtmaca; 'deck' => desteye; pid => o oyuncunun ıstakasına
+  OkeyHost.prototype.botHandPath = function (i, target, feint, onDone) {
+    var self = this, s = this.state, rng = this.rng;
+    if (!s) return;
+    var me = s.players[i];
+    var from = { a: this.seatAngle(i), r: 1.0 };
+    var to;
+    if (target === 'deck') to = { a: rng() * TAU, r: 0.08 };
+    else if (target) to = { a: this.seatAngle(this.idx(target)), r: 0.95 };
+    else { var j = Math.floor(rng() * s.players.length); to = { a: this.seatAngle(j) + rand(-0.3, 0.3, rng), r: rand(0.4, 0.9, rng) }; }
+    var dur = rand(1300, 2200, rng), t0 = Date.now(), wig = rand(0.05, 0.15, rng);
+    var A0 = xy(from), A1 = xy(to);
+    var step = function () {
+      var e = (Date.now() - t0) / dur;
+      if (!self.state || self.state.phase === 'over') return;
+      if (e >= 1) {
+        self.stream({ t: 'hand', pid: me.id, a: to.a, r: to.r, on: false });
+        self.hands[me.id] = null;
+        if (onDone) onDone();
+        return;
+      }
+      var k = e < 0.5 ? 2 * e * e : 1 - Math.pow(-2 * e + 2, 2) / 2;
+      if (feint) k = Math.sin(e * Math.PI) * 0.85;
+      var x = A0.x + (A1.x - A0.x) * k + Math.sin(e * 9) * wig, z = A0.z + (A1.z - A0.z) * k + Math.cos(e * 7) * wig;
+      var p = pol(x, z);
+      self.handIn(me.id, p.a, p.r, true, true);
+      self.later(70, step, true);
+    };
+    step();
+  };
+
+  // ---------------- akışlar (istemcilerden) ----------------
+  OkeyHost.prototype.handIn = function (pid, a, r, on, fromBot) {
+    if (!this.state) return;
+    this.hands[pid] = on ? { a: a, r: r, t: Date.now() } : null;
+    this.stream({ t: 'hand', pid: pid, a: a, r: r, on: !!on });
+    // bot kurban yaklaşan eli görünce ıstakasını korur
+    if (!on) return;
+    var self = this, s = this.state;
+    s.players.forEach(function (p, j) {
+      if (!self.auto[p.id] || p.id === pid) return;
+      if (r > 0.7 && angDiff(a, self.seatAngle(j)) < 0.45 && Date.now() > p.guardReady && !p._guardRoll) {
+        p._guardRoll = true;
+        setTimeout(function () { p._guardRoll = false; }, 2500);
+        if (self.rng() < 0.35) self.dispatch({ type: 'guard', pid: p.id });
+      }
+    });
+    // bot yancı patronunu uyarır
+    this.yanciReact('hand', { pid: pid, a: a, r: r });
+  };
+  OkeyHost.prototype.footIn = function (pid, a, r) { if (this.state) this.feet[pid] = { a: a, r: Math.min(1.25, r) }; };
+  OkeyHost.prototype.footRet = function (pid, tile) { this.footRets[pid] = tile; };
+
+  OkeyHost.prototype.home = function (i) { return { a: this.seatAngle(i), r: 1.0 }; };
+
+  // ---------------- masa altı simülasyonu ----------------
+  OkeyHost.prototype.simTick = function () {
+    var s = this.state; if (!s || s.phase === 'over') return;
+    var now = Date.now(), self = this, rng = this.rng;
+    var games = Object.keys(s.footGames);
+    var peekers = s.players.filter(function (p) { return p.peekUntil > now; });
+    if (!games.length && !peekers.length) { this.underOn = false; return; }
+    var dt = 0.05 / this.speed;
+    // katılımcılar
+    var active = {};
+    games.forEach(function (k) { var g = s.footGames[k]; active[+k] = 'carrier'; active[g.partner] = active[g.partner] || 'partner'; });
+    s.players.forEach(function (p, i) { if (p.peekUntil > now && !active[i]) active[i] = 'peek'; });
+    // ayak pozisyonları (botlar hedefe yürür)
+    s.players.forEach(function (p, i) {
+      if (!self.feet[p.id]) self.feet[p.id] = self.home(i);
+      if (!active[i] || !self.auto[p.id]) return;
+      var target = null, f = self.feet[p.id];
+      if (active[i] === 'carrier') { var g = s.footGames[i]; target = self.feet[s.players[g.partner].id] || self.home(g.partner); }
+      else if (active[i] === 'partner') { var ini = +games.filter(function (k) { return s.footGames[k].partner === i; })[0]; target = self.feet[s.players[ini].id]; }
+      else {
+        var best = null, bd = 9;
+        games.forEach(function (k) { if (+k % 2 === i % 2) return; var cf = self.feet[s.players[+k].id]; if (!cf) return; var d = dist(f, cf); if (d < bd) { bd = d; best = cf; } });
+        target = best;
+      }
+      if (!target) return;
+      var A0 = xy(f), A1 = xy(target), dx = A1.x - A0.x, dz = A1.z - A0.z, L = Math.sqrt(dx * dx + dz * dz) || 1;
+      var sp = (active[i] === 'peek' ? 0.75 : 0.95) * dt, j = 0.08 * (rng() - 0.5);
+      var mv = Math.min(L, sp);
+      var np = pol(A0.x + dx / L * mv + j, A0.z + dz / L * mv - j);
+      self.feet[p.id] = { a: np.a, r: Math.min(1.2, np.r) };
+    });
+    // kedi masanın altında dolaşır
+    var c = this.cat, cx = xy(c), ct = xy({ a: c.ta, r: c.tr });
+    var cdx = ct.x - cx.x, cdz = ct.z - cx.z, cl = Math.sqrt(cdx * cdx + cdz * cdz);
+    if (cl < 0.05) { c.ta = rng() * TAU; c.tr = rand(0.1, 0.85, rng); }
+    else { var cp = pol(cx.x + cdx / cl * 0.25 * dt, cx.z + cdz / cl * 0.25 * dt); c.a = cp.a; c.r = cp.r; }
+    // çarpışmalar
+    var R = 0.16, done = {};
+    games.forEach(function (k) {
+      var i = +k, g = s.footGames[i]; if (!g || done[i]) return;
+      var carrierPid = s.players[i].id, cf = self.feet[carrierPid]; if (!cf) return;
+      var partnerPid = s.players[g.partner].id;
+      // iki taraf aynı anda masanın altındaysa: sürpriz!
+      for (var q = 0; q < games.length; q++) {
+        var j = +games[q]; if (j === i || done[j] || !s.footGames[j]) continue;
+        var of = self.feet[s.players[j].id];
+        if (of && dist(cf, of) < R) {
+          done[i] = done[j] = 1;
+          var roll = rng();
+          if (roll < 0.4) self.dispatch({ type: 'footCross', pid: carrierPid, other: s.players[j].id, sys: true });
+          else if (roll < 0.65) { self.dispatch({ type: 'footDrop', pid: carrierPid, sys: true, by: s.players[j].id }); self.dispatch({ type: 'footDrop', pid: s.players[j].id, sys: true, by: carrierPid }); }
+          else if (roll < 0.8) self.dispatch({ type: 'footCat', pid: rng() < 0.5 ? carrierPid : s.players[j].id, sys: true });
+          else self.dispatch({ type: 'footSpill', pid: carrierPid, other: s.players[j].id, sys: true });
+          return;
+        }
+      }
+      // rakip ayağı taşa değerse taş düşer
+      for (var o = 0; o < s.players.length; o++) {
+        if (o % 2 === i % 2 || !(s.players[o].peekUntil > now)) continue;
+        var ofp = self.feet[s.players[o].id];
+        if (ofp && dist(cf, ofp) < R) { done[i] = 1; self.dispatch({ type: 'footDrop', pid: carrierPid, sys: true, by: s.players[o].id }); return; }
+      }
+      // kedi
+      if (dist(cf, c) < 0.13) { done[i] = 1; self.dispatch({ type: 'footCat', pid: carrierPid, sys: true }); return; }
+      // eşiyle temas
+      var pf = self.feet[partnerPid];
+      if (pf && dist(cf, pf) < R) {
+        self.contact[i] = (self.contact[i] || 0) + 50;
+        if (self.contact[i] >= 250) {
+          done[i] = 1; self.contact[i] = 0;
+          var ret = self.footRets[partnerPid];
+          var ph = s.players[g.partner].hand;
+          if (ret == null || !ph.some(function (t) { return t.id === ret; })) ret = OB.chooseDiscard(s, g.partner, null).id;
+          self.dispatch({ type: 'footSwap', pid: carrierPid, sys: true, ret: ret });
+          delete self.footRets[partnerPid];
+          return;
+        }
+      } else self.contact[i] = 0;
+      if (now > g.until) { done[i] = 1; self.dispatch({ type: 'footEnd', pid: carrierPid, sys: true }); }
+    });
+    // yayın (10 Hz)
+    if (!this._lastUnder || now - this._lastUnder > 100) {
+      this._lastUnder = now;
+      var st2 = this.state;
+      this.stream({
+        t: 'under', cat: { a: c.a, r: c.r },
+        feet: st2.players.map(function (p, i) { var f = self.feet[p.id] || self.home(i); return { pid: p.id, a: f.a, r: f.r }; }),
+        games: Object.keys(st2.footGames).map(function (k) { var g = st2.footGames[k]; return { pid: st2.players[+k].id, partner: st2.players[g.partner].id, left: Math.max(0, g.until - now) }; }),
+        peek: st2.players.filter(function (p) { return p.peekUntil > now; }).map(function (p) { return p.id; })
+      });
+    }
+  };
+
+  // ---------------- ortam döngüsü: bot hileleri, çay, yancılar ----------------
+  OkeyHost.prototype.ambientLoop = function () {
+    var self = this;
+    this.later(rand(2500, 4500, this.rng), function () {
+      var s = self.state, rng = self.rng;
+      if (s && s.phase !== 'over' && s.rules.hile) {
+        var now = self.now();
+        s.players.forEach(function (p, i) {
+          if (!self.auto[p.id]) return;
+          if (now > p.smokeReady && rng() < 0.07) {
+            var r = self.dispatch({ type: 'smoke', pid: p.id });
+            if (r.ok && rng() < 0.55) {
+              var opp = s.players.filter(function (x, j) { return j !== i && (!s.rules.esli || j % 2 !== i % 2); });
+              var target = rng() < 0.4 || !opp.length ? 'deck' : opp[Math.floor(rng() * opp.length)].id;
+              var feintFirst = rng() < 0.3;
+              var go = function () {
+                self.botHandPath(i, target, false, function () {
+                  var st = self.state; if (!st || st.phase === 'over') return;
+                  var keep = {}; if (st.footGames[i]) keep[st.footGames[i].tile] = 1;
+                  var worst = OB.chooseDiscard(st, i, keep);
+                  self.dispatch({ type: 'steal', pid: p.id, tile: worst.id, from: target });
+                });
+              };
+              self.later(rand(300, 900, rng), function () { if (feintFirst) self.botHandPath(i, null, true, go); else go(); }, true);
+            }
+          }
+          if (s.rules.esli && rng() < 0.035 && p.hand.length > 2 && now > p.footReady && !s.footGames[i]) {
+            var gift = OB.chooseDiscard(s, i, null);
+            self.dispatch({ type: 'footStart', pid: p.id, tile: gift.id });
+          }
+        });
+        // çay: bardaklar biterken botlar ocakçıyı çağırır
+        if (rng() < 0.06 && now > s.teaReady) {
+          var bots = s.players.filter(function (p) { return self.auto[p.id]; });
+          if (bots.length) self.dispatch({ type: 'tea', pid: bots[Math.floor(rng() * bots.length)].id });
+        }
+        self.yanciReact('tick', null);
+      }
+      if (self.ambientOn) self.ambientLoop();
+    }, true);
+  };
+
+  // ---------------- bot yancılar ----------------
+  OkeyHost.prototype.whisper = function (y, text) {
+    var now = Date.now();
+    if (now - (y._lastW || 0) < 6000) return;
+    y._lastW = now;
+    this.stream({ t: 'whisper', to: y.patron, from: y.name, yid: y.id, text: text });
+    this.stream({ t: 'fx', kind: 'whisper', yid: y.id, pid: y.patron });
+  };
+
+  OkeyHost.prototype.yanciReact = function (what, e) {
+    var self = this, s = this.state, rng = this.rng;
+    if (!s || !s.rules.hile) return;
+    this.yancis.forEach(function (y) {
+      if (!y.npc) return;
+      var pi = self.idx(y.patron); if (pi < 0) return;
+      var patron = s.players[pi];
+      if (what === 'hand' && e && e.pid !== y.patron && e.r > 0.65 && angDiff(e.a, self.seatAngle(pi)) < 0.5 && !self.auto[y.patron]) {
+        self.whisper(y, 'Dikkat! Dumanda bir el sana uzanıyor — Space ile ıstakanı koru!');
+      }
+      if (what === 'foot' && e && (self.idx(e.pid) % 2) !== (pi % 2) && !self.auto[y.patron]) {
+        self.whisper(y, 'Masanın altında hışırtı var… E ile eğil, ayağını uzat!');
+      }
+      if (what === 'tick') {
+        var now = Date.now();
+        // tost ısmarla
+        if (rng() < 0.035) self.stream({ t: 'fx', kind: 'tost', pid: y.patron, by: y.name, yid: y.id });
+        // ispiyon: son 5 sn içinde hile yapan biri var mı? (Sabri tarafsız; Cevdet arada patronunu satar)
+        var recent = s.cheats.filter(function (c) { return now - c.at < s.rules.cheatWindow - 800; });
+        recent.forEach(function (c) {
+          if (y._snitched && now - y._snitched < 9000) return;
+          var own = c.pidx === pi;
+          var prob = own ? 0.06 : (y.id === 'npc-y2' ? 0.3 : 0.12);
+          if (rng() < prob) {
+            y._snitched = now;
+            self.dispatch({ type: 'accuse', pid: y.patron, target: s.players[c.pidx].id, yanci: y.name });
+          }
+        });
+        if (!y._snitched || now - y._snitched > 20000) {
+          if (rng() < 0.02 && !self.auto[y.patron]) self.whisper(y, ['Sağdakinin şüphe barı dolmuş, dikkat et.', 'Okeyi saklama abi, işle şunu!', 'Göstergen var mı bir bak.', 'Ocakçı geçerken sakın hile yapma!'][Math.floor(rng() * 4)]);
+        }
+      }
+    });
+  };
+
+  // İnsan yancının (online) hamleleri
+  OkeyHost.prototype.yanciAccuse = function (yid, target) {
+    var y = this.yancis.filter(function (x) { return x.id === yid; })[0];
+    if (!y || !this.state) return { ok: false, error: 'Yancı bulunamadı.' };
+    var now = Date.now();
+    if (now < (this.yanciReady[yid] || 0)) return { ok: false, error: 'Biraz bekle (' + Math.ceil((this.yanciReady[yid] - now) / 1000) + ' sn).' };
+    this.yanciReady[yid] = now + 8000;
+    return this.dispatch({ type: 'accuse', pid: y.patron, target: target, yanci: y.name });
+  };
+
+  OkeyHost.prototype.destroy = function () {
+    this.clearTimers(); this.ambient.forEach(clearTimeout); this.ambient = []; this.ambientOn = false;
+    if (this.tick) clearInterval(this.tick); this.tick = null;
+    this.onUpdate = function () {}; this.onStream = function () {};
+  };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = OkeyHost;
   root.KH = root.KH || {};

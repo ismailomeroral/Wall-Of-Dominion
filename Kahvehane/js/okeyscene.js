@@ -4,13 +4,14 @@
   var KH = root.KH, O = KH.Okey, A = KH.Avatar, T = KH.Tiles, S = KH.Sfx, U = KH.SceneUtil;
   var RX = U.RX, RZ = U.RZ, TAU = U.TAU, lerp = U.lerp, ease = U.easeInOut, sleep = U.sleep;
   var TW = 0.36, TH = 0.5;
-  var DECK = { x: -0.55, z: -0.2 }, IND = { x: 0.5, z: -0.2 };
+  var DECK = { x: -0.5, z: -0.5 }, IND = { x: 0.5, z: -0.5 };
   var NARG = { x: -(RX + 0.45), z: RZ * 0.55 };
 
   function OkeyScene(canvas, opts) {
     this.smokes = []; this.dust = [];
     KH.Scene.call(this, canvas, opts);
     this.noRing = true;
+    this.localGlass = { x: 3.45, z: 1.05 };
     this.onPrivate = (opts && opts.onPrivate) || function () {};
   }
   OkeyScene.prototype = Object.create(KH.Scene.prototype);
@@ -26,6 +27,8 @@
       var s = self.seatByPid[p.id]; if (!s) return;
       s.count = p.count; s.name = p.name;
       if (p.smoking && (!s.smokeUntil || s.smokeUntil < now)) s.smokeUntil = now + p.smokeLeft;
+      if (p.guarding) s.guardUntil = Math.max(s.guardUntil || 0, now + p.guardLeft);
+      if (p.peeking) s.peekUntil = Math.max(s.peekUntil || 0, now + p.peekLeft);
     });
     this.bluff = null;
     this.timerStart = performance.now();
@@ -34,6 +37,7 @@
 
   OkeyScene.prototype.idleHand = function (seat, side) {
     var d = seat.dir;
+    if (seat.guardUntil && seat.guardUntil > this.time) return { x: seat.pos.x + d[0] * 0.74 + side * 0.28, y: 0.62, z: seat.pos.z + d[2] * 0.74 };
     return { x: seat.pos.x + d[0] * 0.78 + side * 0.62, y: 0.42, z: seat.pos.z + d[2] * 0.78 };
   };
 
@@ -48,6 +52,15 @@
     ctx.drawImage(img, 0, 0);
     ctx.restore();
   }
+
+  OkeyScene.prototype.updateSeats = function (t) {
+    KH.Scene.prototype.updateSeats.call(this, t);
+    this.seats.forEach(function (s) {
+      var target = s.peekUntil && s.peekUntil > t ? 70 : 0;
+      s.bob = (s.bob || 0) + (target - (s.bob || 0)) * 0.12;
+      if (s.toastUntil && s.toastUntil > t && Math.random() < 0.0015) { s.toastBites = Math.min(3, (s.toastBites || 0) + 1); s.blinkUntil = t + 300; }
+    });
+  };
 
   OkeyScene.prototype.drawTile = function (ctx, tile, pose, opts) {
     opts = opts || {};
@@ -87,15 +100,15 @@
         ctx.save(); ctx.strokeStyle = 'rgba(255,214,120,' + (0.5 + pul * 0.5) + ')'; ctx.lineWidth = 3;
         ctx.beginPath(); ctx.moveTo(top[0].x, top[0].y); ctx.lineTo(top[1].x, top[1].y); ctx.lineTo(top[3].x, top[3].y); ctx.lineTo(top[2].x, top[2].y); ctx.closePath(); ctx.stroke(); ctx.restore();
       }
-      var lp = this.W < 640 ? this.P(DECK.x, 0, DECK.z - 0.55) : this.P(DECK.x, 0, DECK.z + 0.55);
-      this.label(ctx, (this.deckActive ? 'Çek · ' : '') + v.drawCount, lp.x, lp.y + 4, this.deckActive ? '#ffd98a' : '#d9c6a2', 12);
+      var lp = this.P(DECK.x, 0, DECK.z + 0.4);
+      this.label(ctx, (this.deckActive ? '① Desteden al · ' : 'Deste · ') + v.drawCount, lp.x, lp.y + 4, this.deckActive ? '#7ee0a0' : '#d9c6a2', 12);
     }
     this.drawTile(ctx, v.indicator, { x: IND.x, y: 0, z: IND.z, yaw: -0.14 }, { glow: this.indGlow > 0 ? 'rgba(255,220,120,.9)' : null });
     if (this.indGlow > 0) this.indGlow -= 0.01;
-    var ip = this.P(IND.x, 0, IND.z + 0.55);
+    var ip = this.P(IND.x, 0, IND.z + 0.4);
     var oc = O.COLOR_INFO[v.okey.c];
     this.label(ctx, 'Okey: ' + oc.name + ' ' + v.okey.n, ip.x, ip.y + 4, v.okey.c === 'k' ? '#f6ead2' : oc.hex, 12);
-    if (v.mult > 1) { var mp = this.P(0, 0, IND.z - (this.W < 640 ? 1.2 : 0.75)); this.label(ctx, 'Katlama ×' + v.mult, mp.x, mp.y, '#ff9a7a', 13); }
+    if (v.mult > 1) { var mp = this.P(0, 0, IND.z); this.label(ctx, '×' + v.mult, mp.x, mp.y, '#ff9a7a', 13); }
   };
 
   // ---------- yan taşlar + perler ----------
@@ -105,41 +118,52 @@
     var nx = (((i + (v ? v.dir : 1)) % n) + n) % n, s2 = this.seats[nx];
     var vx = Math.cos(s1.ang) + Math.cos(s2.ang), vz = Math.sin(s1.ang) + Math.sin(s2.ang);
     var ang = Math.sqrt(vx * vx + vz * vz) < 0.35 ? s1.ang - 0.8 : Math.atan2(vz, vx);
-    return { x: Math.cos(ang) * RX * 0.7, z: Math.sin(ang) * RZ * 0.64 };
+    var x = Math.cos(ang) * RX * 0.7, z = Math.sin(ang) * RZ * 0.64;
+    if (z < -0.8 && Math.abs(x) < 1.7) x = (x < 0 ? -1 : 1) * 1.75;   // uzak perlerle çakışmasın
+    return { x: x, z: z };
   };
 
+  // Her oyuncunun per alanı masada kendi bölgesinde; ortadaki deste/gösterge şeridine taşmaz
   OkeyScene.prototype.meldAnchor = function (seat) {
-    if (seat.local) return { x: 0, z: RZ - 1.05, step: [0, -0.6] };
-    var d = seat.dir;
-    return { x: seat.pos.x + d[0] * 2.05, z: seat.pos.z + d[2] * 1.85, step: [d[0] * 0.55, d[2] * 0.6] };
+    if (seat.local) return { x: 0, z: 0.42, dz: 0.4, maxW: 4.4 };
+    var c = Math.cos(seat.ang);
+    if (Math.abs(c) > 0.5) return { x: c < 0 ? -2.3 : 2.3, z: -0.85, dz: 0.43, maxW: 2.4 };
+    var fars = this.seats.filter(function (s) { return !s.local && Math.abs(Math.cos(s.ang)) <= 0.5; }).length;
+    if (fars > 1) return { x: c < 0 ? -0.95 : 0.95, z: -1.15, dz: -0.42, maxW: 1.6, rows: 2 };
+    return { x: 0, z: -1.15, dz: -0.42, maxW: 2.6, rows: 2 };
   };
 
   OkeyScene.prototype.layoutMelds = function (view) {
     var out = { poses: {}, boxes: [] };
     if (!view || !view.melds) return out;
-    var self = this, TS = 0.72, step = TW * TS * 1.02, gap = 0.16, maxW = 3.0;
+    var self = this, TS = 0.72, step = TW * TS * 1.02, gap = 0.14;
     var byOwner = {};
     view.melds.forEach(function (m) { (byOwner[m.owner] = byOwner[m.owner] || []).push(m); });
     Object.keys(byOwner).forEach(function (o) {
       var seat = self.seats[+o]; if (!seat) return;
       var an = self.meldAnchor(seat);
-      var rows = [[]], w = 0;
+      var rows = [[]], w = 0, maxW = an.maxW;
+      var tot = byOwner[o].reduce(function (a, m) { return a + m.tiles.length * step + gap; }, 0);
+      var sc = 1;
+      var mr = an.rows || 3;
+      if (tot > maxW * mr) { sc = Math.max(0.6, maxW * mr / tot); }
       byOwner[o].forEach(function (m) {
-        var mw = m.tiles.length * step;
+        var mw = m.tiles.length * step * sc;
         if (w > 0 && w + gap + mw > maxW) { rows.push([]); w = 0; }
         rows[rows.length - 1].push(m); w += (w > 0 ? gap : 0) + mw;
       });
       rows.forEach(function (row, ri) {
-        var rw = row.reduce(function (a, m) { return a + m.tiles.length * step; }, 0) + gap * (row.length - 1);
-        var x = an.x - rw / 2 + ri * an.step[0], z = an.z + ri * an.step[1];
+        var st2 = step * sc;
+        var rw = row.reduce(function (a, m) { return a + m.tiles.length * st2; }, 0) + gap * (row.length - 1);
+        var x = an.x - rw / 2, z = an.z + ri * an.dz * Math.max(0.75, sc);
         row.forEach(function (m) {
           var poses = [];
           m.tiles.forEach(function (t, k) {
-            var p = { x: x + step * (k + 0.5), y: 0.004, z: z, yaw: 0, scale: TS };
+            var p = { x: x + st2 * (k + 0.5), y: 0.004, z: z, yaw: 0, scale: TS * sc };
             out.poses[t.id] = p; poses.push(p);
           });
           out.boxes.push({ meld: m.id, poses: poses, owner: +o });
-          x += m.tiles.length * step + gap;
+          x += m.tiles.length * st2 + gap;
         });
       });
     });
@@ -168,8 +192,37 @@
       }
       if (i === me) { var dz = self.P(sp.x, 0, sp.z); self.hitBoxes.push({ type: 'discardZone', x0: dz.x - 60, x1: dz.x + 60, y0: dz.y - 50, y1: dz.y + 40 }); }
     });
+    // sıra ipuçları: "Buradan al" / "Buraya at"
+    var meI = v.me, myTurn = v.turn === meI && v.phase !== 'over';
+    var pul2 = 0.5 + 0.5 * Math.sin(this.time / 240);
+    if (myTurn && v.phase === 'play') {
+      var ms = this.discardSpot(meI);
+      var gc = this.cardCorners({ x: ms.x, y: 0.003, z: ms.z, yaw: 0 }, TW * 1.15, TH * 1.15);
+      ctx.save(); ctx.setLineDash([6, 5]); ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(255,214,120,' + (0.5 + pul2 * 0.5) + ')';
+      ctx.fillStyle = 'rgba(255,214,120,' + (0.08 + pul2 * 0.1) + ')';
+      ctx.beginPath(); ctx.moveTo(gc[0].x, gc[0].y); ctx.lineTo(gc[1].x, gc[1].y); ctx.lineTo(gc[3].x, gc[3].y); ctx.lineTo(gc[2].x, gc[2].y); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
+      var lp2 = this.P(ms.x, 0, ms.z + 0.5); this.label(ctx, '③ Buraya at', lp2.x, lp2.y + 8, '#ffd98a', 12);
+    } else if (myTurn && v.phase === 'draw') {
+      var pv = (((meI - v.dir) % n) + n) % n, ps = this.discardSpot(pv);
+      if (v.discards[pv].count) { var lp3 = this.P(ps.x, 0, ps.z + 0.5); this.label(ctx, '① Yandan al', lp3.x, lp3.y + 8, '#7ee0a0', 12); }
+    }
     // perler
     var L = this.meldLayout || this.layoutMelds(v);
+    // oyuncu per alanları (adı + açılış toplamı)
+    var zones = {};
+    L.boxes.forEach(function (bx) { bx.poses.forEach(function (p) { var z = zones[bx.owner] = zones[bx.owner] || { x0: 1e9, x1: -1e9, z0: 1e9, z1: -1e9 }; z.x0 = Math.min(z.x0, p.x); z.x1 = Math.max(z.x1, p.x); z.z0 = Math.min(z.z0, p.z); z.z1 = Math.max(z.z1, p.z); }); });
+    Object.keys(zones).forEach(function (o) {
+      var z = zones[o], pl = v.players[+o]; if (!pl) return;
+      var pad = 0.22;
+      var q = [self.P(z.x0 - pad, 0.002, z.z0 - pad - 0.1), self.P(z.x1 + pad, 0.002, z.z0 - pad - 0.1), self.P(z.x1 + pad, 0.002, z.z1 + pad + 0.1), self.P(z.x0 - pad, 0.002, z.z1 + pad + 0.1)];
+      ctx.save(); ctx.beginPath(); q.forEach(function (p, i) { if (i) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y); }); ctx.closePath();
+      ctx.fillStyle = +o === meI ? 'rgba(126,224,160,.1)' : 'rgba(0,0,0,.16)'; ctx.fill();
+      ctx.strokeStyle = +o === meI ? 'rgba(126,224,160,.45)' : 'rgba(225,180,74,.3)'; ctx.lineWidth = 1.2; ctx.stroke(); ctx.restore();
+      var lp = +o === meI ? self.P(z.x0 - pad - 0.5, 0, (z.z0 + z.z1) / 2) : self.P((z.x0 + z.x1) / 2, 0, z.z0 - pad - 0.18);
+      self.label(ctx, (+o === meI ? 'Sen' : pl.name.split(' ').slice(-1)[0]) + ' · ' + (pl.openType === 'cift' ? 'Çift' : pl.openValue), lp.x, lp.y, '#f3d27a', 11);
+      var xs = q.map(function (p) { return p.x; }), ys = q.map(function (p) { return p.y; });
+      self.hitBoxes.push({ type: 'zone', owner: +o, x0: Math.min.apply(null, xs), x1: Math.max.apply(null, xs), y0: Math.min.apply(null, ys) - 12, y1: Math.max.apply(null, ys) });
+    });
     var tileById = {};
     v.melds.forEach(function (m) { m.tiles.forEach(function (t) { tileById[t.id] = t; }); });
     L.boxes.forEach(function (bx) {
@@ -281,6 +334,9 @@
       kd.push(p);
     });
     this.dust = kd;
+    this.drawFog(ctx, t);
+    this.drawSilhouettes(ctx, t);
+    this.drawLocalYanci(ctx, t);
   };
 
   OkeyScene.prototype.underTable = function (seat) {
@@ -346,6 +402,7 @@
         var oldView = this.view;
         this.view = Object.assign({}, this.view, { melds: nv.melds });
         if (seat && !seat.local) this.reachTo(seat, { x: seat.pos.x + seat.dir[0] * 2, y: 0.3, z: seat.pos.z + seat.dir[2] * 2 }, 700);
+        var annP = this.onAnnounce ? this.onAnnounce(e, nv) : null;
         if (e.t === 'open') {
           this.say(e.pid, e.kind === 'cift' ? 'Çiftten açtım!' + (e.mult > 1 ? ' ×' + e.mult : '') : 'Açtım: ' + e.sum + '!', 2000, 'good');
           if (e.kind === 'cift' && nv.rules.katlamali) { var cp = this.P(0, 0.2, 0); this.burst(cp.x, cp.y, 20, ['#ff9a7a', '#ffd98a'], 5); }
@@ -358,7 +415,7 @@
             delete self.hiddenMeldTiles[t.id]; if (seat) seat.count = Math.max(0, seat.count - 1); if (k % 3 === 0) S.card();
           });
         });
-        return Promise.all(ps2).then(function () { self.hiddenMeldTiles = null; });
+        return Promise.all(ps2.concat(annP ? [annP] : [])).then(function () { self.hiddenMeldTiles = null; });
       }
       case 'add': {
         var L2 = this.layoutMelds(nv);
@@ -384,6 +441,71 @@
         this.say(e.pid, 'Göstergem var! −' + e.bonus, 2200, 'good');
         this.setExpr(seat, 'happy', 1600); this.indGlow = 1; S.good();
         return sleep(500);
+      case 'guard':
+        if (seat) { seat.guardUntil = this.time + e.ms; this.say(e.pid, 'Elini çek!', 1200); }
+        S.tile();
+        return sleep(60);
+      case 'slap': {
+        var vs = this.seatByPid[e.victim], ts = seat;
+        S.slap(); this.shakeT = 250;
+        if (this.remoteHands) delete this.remoteHands[e.pid];
+        var sp = this.seatScreenPoint(e.victim);
+        this.burst(sp.x, sp.y + 40, 16, ['#ffd98a', '#ff8a7a'], 5);
+        this.say(e.victim, 'ŞAPLAK! Elini çek!', 1800, 'bad'); this.setExpr(vs, 'angry', 1800);
+        this.say(e.pid, 'Ayy! +' + e.amount, 1800, 'bad'); this.setExpr(ts, 'shock', 1800); if (ts) ts.flinch = 1;
+        return sleep(600);
+      }
+      case 'fan':
+        this.fogClearUntil = this.time + (e.ms || 1300);
+        this.say(e.pid, 'Pöf pöf! Dağıl duman!', 1200);
+        S.rustle();
+        return sleep(80);
+      case 'peek':
+        if (seat) seat.peekUntil = this.time + e.ms;
+        this.say(e.pid, 'Masanın altına bakayım…', 1400);
+        return sleep(60);
+      case 'tea':
+        this.say(e.pid, ['Ocakçı, çaylar!', 'Hasan, bir çay!', 'Çaylar benden!'][Math.floor(Math.random() * 3)], 1700, 'good');
+        this.callWaiter();
+        return sleep(80);
+      case 'referee':
+        this.waiterSay = { text: 'Hop! Gördüm seni ' + (seat ? seat.name.split(' ')[0] : '') + '!', until: this.time + 2600 };
+        this.setExpr(seat, 'shock', 2000); S.yalan();
+        this.say(e.pid, 'Ocakçı gördü… +' + e.amount, 2000, 'bad');
+        return sleep(700);
+      case 'footStart':
+        S.rustle(); this.underTable(seat); this.underTable(this.seatByPid[e.partner]);
+        this.say(e.pid, '(masanın altında bir hışırtı)', 1500);
+        return sleep(150);
+      case 'footSwap':
+        S.rustle(); this.underTable(seat); this.underTable(this.seatByPid[e.partner]);
+        return sleep(150);
+      case 'footDrop': {
+        S.tile(); this.shakeT = 200;
+        this.say(e.pid, 'Taş düştü!', 1800, 'bad'); this.setExpr(seat, 'shock', 1800);
+        if (e.by) { this.say(e.by, 'Ayağım bir şeye çarptı…', 1700, 'good'); this.setExpr(this.seatByPid[e.by], 'smug', 1700); }
+        var dp = seat && !seat.local ? this.P(seat.pos.x + seat.dir[0] * 1.2, -1.1, seat.pos.z + seat.dir[2] * 1.2) : { x: this.W / 2, y: this.H - this.localUiH };
+        this.burst(dp.x, dp.y, 10, ['#f4ecd8', '#c9b68a'], 3);
+        return sleep(500);
+      }
+      case 'footCat':
+        S.meow(); if (this.cat) { this.cat.happy = 1; }
+        this.say(e.pid, 'Kedi taşı kaptı!!', 2000, 'bad'); this.setExpr(seat, 'shock', 2000);
+        return sleep(500);
+      case 'footCross':
+        S.rustle();
+        this.say(e.pid, 'Bu ayak kimin?!', 1800, 'bad'); this.say(e.other, 'Yanlış ayak!', 1800, 'bad');
+        this.setExpr(seat, 'shock', 1800); this.setExpr(this.seatByPid[e.other], 'shock', 1800);
+        return sleep(400);
+      case 'footSpill':
+        S.glass(); this.shakeT = 300;
+        this.seats.forEach(function (s) { s.glass.level = 0; s.glass.jump = 1; });
+        this.waiterSay = { text: 'Ayağıma bastınız! Çaylar döküldü!', until: this.time + 2600 };
+        this.callWaiter();
+        return sleep(500);
+      case 'footEnd':
+        if (seat && !seat.local) this.say(e.pid, '(hışırtı kesildi)', 1200);
+        return sleep(60);
       case 'smoke':
         if (seat) { seat.smokeUntil = this.time + e.ms; this.setExpr(seat, 'smug', e.ms); }
         S.hookah();
@@ -391,33 +513,39 @@
         return sleep(150);
       case 'steal':
       case 'robbed':
-      case 'footIn':
       case 'footGot':
         this.onPrivate(e);
         return sleep(100);
-      case 'foot':
-      case 'footBack': {
-        S.rustle();
-        this.underTable(seat);
-        this.underTable(this.seatByPid[e.partner]);
-        return sleep(250);
-      }
       case 'accuse': {
         var acc = seat, tgt = this.seatByPid[e.target];
-        this.say(e.pid, 'Hile var! ' + (tgt ? tgt.name : ''), 1800, 'bad');
-        this.setExpr(acc, 'angry', 1800);
-        if (acc) { acc.lookAt = tgt; setTimeout(function () { acc.lookAt = null; }, 2200); }
+        if (e.yanci) {
+          var yy = (this.view.yancis || []).filter(function (y) { return y.name === e.yanci; })[0];
+          if (yy) this.yanciSay(yy.id, 'Hile yaptı! ' + (tgt ? tgt.name.split(' ')[0] : ''), 2400, { tone: 'bad', lean: true });
+        } else this.say(e.pid, 'Hile var! ' + (tgt ? tgt.name : ''), 1800, 'bad');
+        var myId = this.view.players[this.view.me].id, mine = e.pid === myId || e.target === myId || (e.yanci && this.view.yanciMe);
+        var vdur = mine ? 3300 : 1700;
+        this.startVar(e.target, tgt ? (tgt.local ? 'Sen' : tgt.name) : '', e.kind, vdur);
+        var vpRef = this.varPlay;
+        var waitVar = sleep(vdur + 100).then(function () { if (vpRef) vpRef.result = !!e.caught; return sleep(mine ? 900 : 600); });
         S.yalan();
-        return this.slam(acc).then(function () {
+        return waitVar.then(function () {
+        self.setExpr(acc, 'angry', 1800);
+        if (acc) { acc.lookAt = tgt; setTimeout(function () { acc.lookAt = null; }, 2200); }
+        return (e.yanci ? Promise.resolve() : self.slam(acc)).then(function () {
           if (e.caught) {
             self.say(e.target, e.kind === 'ayak' ? 'Ayağım kaydı…' : 'Duman gözüme kaçtı…', 2000, 'bad');
             self.setExpr(tgt, 'shock', 2000); self.setExpr(acc, 'happy', 2000);
             var p = self.seatScreenPoint(e.target); self.burst(p.x, p.y, 18, ['#ff6b5a', '#ffd98a'], 4); S.bad();
+          } else if (e.yanci) {
+            var yy2 = (self.view.yancis || []).filter(function (y) { return y.name === e.yanci; })[0];
+            if (yy2) self.yanciSay(yy2.id, 'Pardon… yanlış gördüm.', 1800, { tone: 'bad' });
+            self.setExpr(tgt, 'smug', 1800);
           } else {
             self.say(e.pid, 'Pardon, yanlış gördüm…', 1800, 'bad');
             self.setExpr(acc, 'sad', 1800); self.setExpr(tgt, 'smug', 1800);
           }
           return sleep(500);
+        });
         });
       }
       case 'roundEnd': {
@@ -436,6 +564,260 @@
       default:
         return KH.Scene.prototype.runEvent.call(this, e, nv);
     }
+  };
+
+
+  // ================== kanonik koordinatlar (ağ için) ==================
+  // Oyuncu j'nin kanonik açısı: PI/2 + j*2PI/n. Yerel sahnede koltuk açıları düzensiz olduğundan parça parça eşlenir.
+  OkeyScene.prototype.seatTable = function () {
+    var n = this.seats.length, me = this.me || 0;
+    var byRel = this.seats.slice().sort(function (a, b) { return a.rel - b.rel; });
+    var L = byRel.map(function (s) { var a = s.ang; while (a < Math.PI / 2 - 1e-6) a += TAU; return a; });
+    L.push(Math.PI / 2 + TAU);
+    var U = []; for (var r = 0; r <= n; r++) U.push(Math.PI / 2 + r * TAU / n);
+    return { L: L, U: U, n: n, me: me };
+  };
+  function wrap(a, lo) { while (a < lo) a += TAU; while (a >= lo + TAU) a -= TAU; return a; }
+  function interp(x, from, to) {
+    for (var i = 0; i < from.length - 1; i++) if (x >= from[i] && x <= from[i + 1]) return to[i] + (x - from[i]) / ((from[i + 1] - from[i]) || 1) * (to[i + 1] - to[i]);
+    return x;
+  }
+  OkeyScene.prototype.toCanon = function (x, z) {
+    var T = this.seatTable();
+    var a = wrap(Math.atan2(z / RZ, x / RX), Math.PI / 2), r = Math.sqrt((x / RX) * (x / RX) + (z / RZ) * (z / RZ));
+    return { a: interp(a, T.L, T.U) + T.me * TAU / T.n, r: r };
+  };
+  OkeyScene.prototype.fromCanon = function (a, r) {
+    var T = this.seatTable();
+    var u = wrap(a - T.me * TAU / T.n, Math.PI / 2);
+    var la = interp(u, T.U, T.L);
+    return { x: Math.cos(la) * r * RX, z: Math.sin(la) * r * RZ };
+  };
+  // yerel ekrandaki "alt" açısı (masa altı görünümü için): kanonik -> yerel düzgün çember
+  OkeyScene.prototype.canonToLocalUniform = function (a) { var T = this.seatTable(); return a - T.me * TAU / T.n; };
+
+  // ================== silüet eller ==================
+  OkeyScene.prototype.handStream = function (pid, a, r, on) {
+    this.remoteHands = this.remoteHands || {};
+    this.handLog = this.handLog || {};
+    var now = this.time || performance.now();
+    if (on) this.remoteHands[pid] = { a: a, r: r, t: now };
+    else delete this.remoteHands[pid];
+    (this.handLog[pid] = this.handLog[pid] || []).push({ t: performance.now(), a: a, r: r, on: !!on });
+    if (this.handLog[pid].length > 400) this.handLog[pid].splice(0, 100);
+  };
+  OkeyScene.prototype.footLogPush = function (feet) {
+    this.footLog = this.footLog || {};
+    var now = performance.now(), self = this;
+    feet.forEach(function (f) { var l = self.footLog[f.pid] = self.footLog[f.pid] || []; l.push({ t: now, a: f.a, r: f.r }); if (l.length > 300) l.splice(0, 100); });
+  };
+
+  OkeyScene.prototype.drawSilhouettes = function (ctx, t) {
+    var hs = this.remoteHands || {}, self = this;
+    Object.keys(hs).forEach(function (pid) {
+      var h = hs[pid]; if (!h || t - h.t > 3000) return;
+      var s = self.seatByPid[pid]; if (!s) return;
+      var w = self.fromCanon(h.a, h.r), tp = self.P(w.x, 0.5, w.z);
+      var sx, sy, k;
+      if (s.local) { sx = self.W * 0.62; sy = self.H + 40; k = tp.s / 60; }
+      else if (s.screen) { var sh = A.shoulders(s.avatar); sx = s.screen.x + sh.r.x * s.screen.k; sy = s.screen.y + sh.r.y * s.screen.k; k = s.screen.k * 1.6; }
+      else return;
+      ctx.save();
+      ctx.filter = 'blur(3px)';
+      ctx.strokeStyle = 'rgba(25,22,28,.7)'; ctx.lineCap = 'round'; ctx.lineWidth = Math.max(10, 22 * k);
+      var mx = (sx + tp.x) / 2 + (tp.y - sy) * 0.15, my = Math.min(sy, tp.y) - 30 * k;
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(mx, my, tp.x, tp.y); ctx.stroke();
+      ctx.fillStyle = 'rgba(25,22,28,.78)';
+      ctx.beginPath(); ctx.ellipse(tp.x, tp.y, Math.max(9, 16 * k), Math.max(7, 12 * k), 0, 0, TAU); ctx.fill();
+      for (var f = 0; f < 4; f++) { ctx.beginPath(); ctx.ellipse(tp.x - 10 * k + f * 7 * k, tp.y - 12 * k, 3.5 * k + 1, 8 * k + 2, (f - 1.5) * 0.2, 0, TAU); ctx.fill(); }
+      ctx.restore();
+    });
+  };
+
+  // ================== sis ==================
+  OkeyScene.prototype.fogTexture = function () {
+    if (this._fog) return this._fog;
+    var c = document.createElement('canvas'); c.width = c.height = 256;
+    var x = c.getContext('2d');
+    for (var i = 0; i < 70; i++) {
+      var px = Math.random() * 256, py = Math.random() * 256, r = 20 + Math.random() * 60;
+      var g = x.createRadialGradient(px, py, 0, px, py, r);
+      g.addColorStop(0, 'rgba(235,235,240,.35)'); g.addColorStop(1, 'rgba(235,235,240,0)');
+      x.fillStyle = g;
+      for (var dx = -256; dx <= 256; dx += 256) for (var dy = -256; dy <= 256; dy += 256) { x.beginPath(); x.arc(px + dx, py + dy, r, 0, TAU); x.fill(); }
+    }
+    this._fog = c;
+    return c;
+  };
+
+  OkeyScene.prototype.fogLevel = function (t) {
+    var any = this.seats.some(function (s) { return s.smokeUntil && s.smokeUntil > t; });
+    var target = any ? (this.fogClearUntil && this.fogClearUntil > t ? 0.18 : 0.9) : 0;
+    this.fog = this.fog == null ? 0 : this.fog + (target - this.fog) * 0.06;
+    return this.fog;
+  };
+
+  OkeyScene.prototype.drawFog = function (ctx, t) {
+    var f = this.fogLevel(t);
+    if (f < 0.02) return;
+    var tex = this.fogTexture(), W = this.W, H = this.H;
+    ctx.save();
+    ctx.globalAlpha = f * 0.72; ctx.fillStyle = '#c9c7cc'; ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = f;
+    var pat = ctx.createPattern(tex, 'repeat');
+    [[t / 60, t / 90, 1.6], [-t / 45, t / 130, 2.4]].forEach(function (L) {
+      ctx.save(); ctx.translate(L[0] % (256 * L[2]), L[1] % (256 * L[2])); ctx.scale(L[2], L[2]);
+      ctx.fillStyle = pat; ctx.fillRect(-256, -256, W / L[2] + 512, H / L[2] + 512);
+      ctx.restore();
+    });
+    ctx.restore();
+  };
+
+  // ================== yancılar ==================
+  OkeyScene.prototype.yancisOf = function (pid) { var v = this.view; return v && v.yancis ? v.yancis.filter(function (y) { return y.patron === pid; }) : []; };
+
+  OkeyScene.prototype.drawAvatarBody = function (ctx, s, t) {
+    var ys = this.yancisOf(s.pid), self = this;
+    ys.forEach(function (y, k) { self.drawYanci(ctx, s, y, k, t); });
+    KH.Scene.prototype.drawAvatarBody.call(this, ctx, s, t);
+    if (s.toastUntil && s.toastUntil > t) this.drawToast(ctx, s, t);
+  };
+
+  OkeyScene.prototype.drawYanci = function (ctx, s, y, k, t) {
+    var d = s.dir, tan = [-d[2], d[0]];
+    var side = (k % 2 ? -1 : 1) * (s.pos.x < 0 ? -1 : 1);
+    var wx = s.pos.x + tan[0] * 1.05 * side - d[0] * 0.35, wz = s.pos.z + tan[1] * 1.05 * side - d[2] * 0.35;
+    var p = this.P(wx, 1.0, wz), kk = p.s * 0.0105 * 0.82;
+    var lean = this.ySay && this.ySay[y.id] && this.ySay[y.id].until > t && this.ySay[y.id].lean ? -side * 0.18 : 0;
+    var cut = this.P(wx, 0.1, wz).y;
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, 0, this.W, cut); ctx.clip();
+    ctx.translate(p.x, p.y); ctx.scale(kk, kk); ctx.rotate(lean);
+    var br = Math.sin(t / 800 + k) * 1;
+    // tabure
+    ctx.fillStyle = '#5a3418'; ctx.strokeStyle = '#2a1b14'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.ellipse(0, 150, 60, 14, 0, 0, TAU); ctx.fill(); ctx.stroke();
+    A.drawBack(ctx, y.avatar, {});
+    A.drawTorso(ctx, y.avatar, { breath: br });
+    A.drawHead(ctx, y.avatar, { lookX: -side * 0.8, expr: lean ? 'smug' : 'normal', blink: (t % 4000) < 130 });
+    ctx.restore();
+    y._screen = { x: p.x, y: p.y + (A.HEAD_Y - 60) * kk };
+    // ad etiketi
+    ctx.save(); ctx.globalAlpha = 0.85;
+    this.label(ctx, y.name, p.x, p.y + (A.HEAD_Y - 80) * kk, '#d9c6a2', 11);
+    ctx.restore();
+    this.drawYSay(ctx, y, p.x, p.y + (A.HEAD_Y - 110) * kk, t);
+  };
+
+  OkeyScene.prototype.drawLocalYanci = function (ctx, t) {
+    if (this.W < 640 && !(this.view && this.view.yanciMe)) return;
+    var me = this.seats.filter(function (s) { return s.local; })[0]; if (!me) return;
+    var ys = this.yancisOf(me.pid); if (!ys.length) return;
+    var y = ys[0];
+    var k = Math.min(this.W, this.H) / 900;
+    var x = 70 * k + 20, yy = this.H - this.localUiH - 10;
+    var lean = this.ySay && this.ySay[y.id] && this.ySay[y.id].until > t ? 0.15 : 0;
+    ctx.save(); ctx.translate(x, yy + 60 * k); ctx.scale(k * 0.9, k * 0.9); ctx.rotate(lean);
+    A.drawBack(ctx, y.avatar, {}); A.drawTorso(ctx, y.avatar, {});
+    A.drawHead(ctx, y.avatar, { lookX: 0.9, expr: lean ? 'smug' : 'normal', blink: (t % 3700) < 130 });
+    ctx.restore();
+    this.label(ctx, this.view.yanciMe && this.view.yanciMe.id === y.id ? 'Sen (yancı)' : y.name + ' (yancın)', x, yy - 120 * k, '#ffd98a', 11);
+    this.drawYSay(ctx, y, x + 90, yy - 150 * k, t);
+  };
+
+  OkeyScene.prototype.drawYSay = function (ctx, y, x, yy, t) {
+    var b = this.ySay && this.ySay[y.id];
+    if (!b || b.until < t) return;
+    ctx.save();
+    ctx.font = '800 13px Inter, system-ui, sans-serif';
+    var w = Math.min(320, ctx.measureText(b.text).width + 22), h = 28;
+    U.rr(ctx, x - w / 2, yy - h, w, h, 12); ctx.fillStyle = b.tone === 'bad' ? '#ffd8cf' : '#f3ecff'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#2a1b14'; ctx.stroke();
+    ctx.fillStyle = '#2a1b14'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    var txt = b.text; while (ctx.measureText(txt).width > w - 16 && txt.length > 4) txt = txt.slice(0, -2);
+    ctx.fillText(txt === b.text ? txt : txt + '…', x, yy - h / 2 + 1);
+    ctx.restore();
+  };
+
+  OkeyScene.prototype.yanciSay = function (yid, text, ms, opts) {
+    this.ySay = this.ySay || {};
+    this.ySay[yid] = Object.assign({ text: text, until: this.time + (ms || 2200) }, opts || {});
+  };
+
+  OkeyScene.prototype.drawToast = function (ctx, s, t) {
+    var g = s.glass, p = this.P(g.x + (s.local ? -0.7 : 0.55), 0, g.z + (s.local ? 0 : 0.15)), k = p.s / 60;
+    ctx.save();
+    ctx.beginPath(); ctx.ellipse(p.x, p.y, 24 * k, 8 * k, 0, 0, TAU); ctx.fillStyle = '#f3efe6'; ctx.fill(); ctx.strokeStyle = '#2a1b14'; ctx.lineWidth = 1.2; ctx.stroke();
+    var bites = s.toastBites || 0;
+    [-1, 1].forEach(function (sd, i) {
+      if (i < bites - 1) return;
+      ctx.save(); ctx.translate(p.x + sd * 7 * k, p.y - 4 * k); ctx.rotate(sd * 0.3);
+      ctx.fillStyle = '#d99a4a'; ctx.strokeStyle = '#7a4a1a'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(-9 * k, 3 * k); ctx.lineTo(9 * k, 3 * k); ctx.lineTo(0, -9 * k); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = 'rgba(90,50,10,.6)'; for (var l = -1; l <= 1; l++) { ctx.beginPath(); ctx.moveTo(l * 4 * k, 2 * k); ctx.lineTo(l * 2 * k - 2 * k, -4 * k); ctx.stroke(); }
+      ctx.restore();
+    });
+    ctx.globalAlpha = 0.25; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); for (var j = 0; j < 7; j++) { var yy = p.y - 12 * k - j * 3 * k, xx = p.x + Math.sin(t / 700 + j * 0.7) * 3 * k; if (j) ctx.lineTo(xx, yy); else ctx.moveTo(xx, yy); } ctx.stroke();
+    ctx.restore();
+  };
+
+  // ================== VAR tekrarı ==================
+  OkeyScene.prototype.startVar = function (targetPid, name, kind, dur) {
+    var now = performance.now();
+    var log = ((this.handLog || {})[targetPid] || []).filter(function (e) { return now - e.t < 6000; });
+    var flog = ((this.footLog || {})[targetPid] || []).filter(function (e) { return now - e.t < 6000; });
+    this.varPlay = { t0: this.time, dur: dur || 3300, log: log, flog: flog, name: name, pid: targetPid, from: now - 6000, to: now, result: null };
+  };
+
+  OkeyScene.prototype.drawOverlay = function (ctx, t) {
+    if (this.drawFogTop) { this.drawFog(ctx, t); this.drawSilhouettes(ctx, t); }
+    var vp = this.varPlay;
+    if (!vp) return;
+    var e = (t - vp.t0) / vp.dur;
+    if (e > 1.45) { this.varPlay = null; return; }
+    var W = this.W, H = this.H, s = Math.min(W * 0.5, H * 0.5, 380);
+    var cx = W / 2, cy = H * 0.42;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, e * 4, (1.45 - e) * 4);
+    U.rr(ctx, cx - s * 0.75, cy - s * 0.62, s * 1.5, s * 1.24, 18);
+    ctx.fillStyle = 'rgba(12,16,24,.92)'; ctx.fill(); ctx.strokeStyle = '#8fd0ff'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#8fd0ff'; ctx.font = '900 16px Inter, system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText('📺 VAR · ' + vp.name + ' · son 5 sn', cx - s * 0.7, cy - s * 0.53);
+    // kuşbakışı masa
+    var rx = s * 0.55, rz = s * 0.36, oy = cy + s * 0.04;
+    ctx.beginPath(); ctx.ellipse(cx, oy, rx, rz, 0, 0, TAU); ctx.fillStyle = '#1f5a3f'; ctx.fill(); ctx.strokeStyle = '#8a4f24'; ctx.lineWidth = 6; ctx.stroke();
+    var n = this.seats.length, self = this, T = this.seatTable();
+    var toScr = function (a, r) { var u = a - T.me * TAU / T.n; return { x: cx + Math.cos(u) * r * rx, y: oy + Math.sin(u) * r * rz }; };
+    this.seats.forEach(function (st, i) {
+      var p = toScr(Math.PI / 2 + i * TAU / n, 1.22);
+      ctx.beginPath(); ctx.arc(p.x, p.y, 10, 0, TAU); ctx.fillStyle = st.pid === vp.pid ? '#ff6b5a' : '#d9c6a2'; ctx.fill();
+      ctx.fillStyle = '#f6ead2'; ctx.font = '700 11px Inter, system-ui, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(st.local ? 'Sen' : st.name.split(' ').slice(-1)[0], p.x, p.y + (p.y > oy ? 20 : -18));
+    });
+    ctx.fillStyle = '#e9dcc0'; ctx.fillRect(cx - 7, oy - 9, 14, 18);
+    // el yolu
+    var playT = vp.from + Math.min(1, e) * (vp.to - vp.from);
+    ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.strokeStyle = 'rgba(255,107,90,.9)';
+    ctx.beginPath(); var started = false, last = null;
+    vp.log.forEach(function (h) { if (h.t > playT || !h.on) return; var p = toScr(h.a, h.r); if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y); last = p; });
+    ctx.stroke();
+    if (last) { ctx.beginPath(); ctx.arc(last.x, last.y, 9, 0, TAU); ctx.fillStyle = '#ff6b5a'; ctx.fill(); }
+    ctx.strokeStyle = 'rgba(255,143,207,.9)'; ctx.setLineDash([6, 5]);
+    ctx.beginPath(); started = false;
+    vp.flog.forEach(function (h) { if (h.t > playT) return; var p = toScr(h.a, h.r * 0.8); if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y); });
+    ctx.stroke(); ctx.setLineDash([]);
+    if (!vp.log.length && !vp.flog.length) { ctx.fillStyle = '#d9c6a2'; ctx.font = '700 13px Inter, system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('Kayıtta el ya da ayak hareketi yok', cx, oy - 34); }
+    // sonuç damgası
+    if (e > 1 && vp.result != null) {
+      ctx.save(); ctx.translate(cx, oy); ctx.rotate(-0.15);
+      ctx.font = '900 40px Inter, system-ui, sans-serif'; ctx.textAlign = 'center';
+      ctx.lineWidth = 6; ctx.strokeStyle = vp.result ? '#7a1010' : '#0f4a2a'; ctx.strokeText(vp.result ? 'HİLE VAR!' : 'TEMİZ', 0, 0);
+      ctx.fillStyle = vp.result ? '#ff5a4a' : '#7ee0a0'; ctx.fillText(vp.result ? 'HİLE VAR!' : 'TEMİZ', 0, 0);
+      ctx.restore();
+    }
+    ctx.fillStyle = '#9bb'; ctx.font = '600 11px Inter, system-ui, sans-serif'; ctx.textAlign = 'right';
+    ctx.fillText('— el   - - ayak', cx + s * 0.7, cy + s * 0.55);
+    ctx.restore();
   };
 
   KH.OkeyScene = OkeyScene;

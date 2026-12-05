@@ -248,7 +248,7 @@
       seat.local = rel === 0;
       var lvl0 = seat.glass ? seat.glass.level : 1;
       seat.glass = { x: pos.x + dirc[0] * 1.25 - dirc[2] * 0.85, z: pos.z + dirc[2] * 1.15 + dirc[0] * 0.85, jump: 0, ph: Math.random() * 6, level: lvl0 };
-      if (rel === 0) seat.glass = { x: 2.6, z: RZ - 0.55, jump: 0, ph: 1, level: lvl0 };
+      if (rel === 0) seat.glass = { x: self.localGlass ? self.localGlass.x : 2.6, z: self.localGlass ? self.localGlass.z : RZ - 0.55, jump: 0, ph: 1, level: lvl0 };
       self.seats.push(seat);
       self.seatByPid[p.id] = seat;
     });
@@ -342,6 +342,7 @@
       this.drawPenaltyBadge(ctx, t);
     }
     this.drawParticles(ctx, dt);
+    if (this.drawOverlay) this.drawOverlay(ctx, t, dt);
     ctx.restore();
   };
 
@@ -688,6 +689,7 @@
 
   Scene.prototype.drawAvatarBody = function (ctx, s, t) {
     var sc = this.avatarScale(s);
+    sc.p.y += (s.bob || 0) * sc.k;
     var breath = Math.sin(t / 700 + s.phase) * 1.2;
     var flinch = s.flinch > 0 ? Math.sin(s.flinch * 20) * s.flinch * 6 : 0;
     if (s.flinch > 0) s.flinch = Math.max(0, s.flinch - 0.03);
@@ -700,7 +702,7 @@
     b.setTransform(1, 0, 0, 1, 0, 0); b.clearRect(0, 0, bw, bh);
     b.setTransform(k * d, 0, 0, k * d, 150 * k * d, 280 * k * d);
     var tilt = s.look * 0.08;
-    var hx = s.look * 6, hy = breath * 0.6 + (s.bob || 0);
+    var hx = s.look * 6, hy = breath * 0.6;
     var v = this.view;
     var actor = v.phase === 'penalty' && v.pending ? v.pending.target : v.turn;
     this.drawChair(b, s);
@@ -803,6 +805,7 @@
 
   Scene.prototype.drawAvatarFront = function (ctx, s, t) {
     var sc = this.avatarScale(s);
+    sc.p.y += (s.bob || 0) * sc.k;
     var k = sc.k;
     var sh = A.shoulders(s.avatar);
     var breath = Math.sin(t / 700 + s.phase) * 1.2 * 0.4;
@@ -901,6 +904,17 @@
     if (p && p.connected === false) icons.push(['⚡', '#aaa']);
     if (p && p.opened) icons.push([p.openType === 'cift' ? 'Ç' : 'A', '#7ee0a0']);
     if (p && p.smoking) icons.push(['💨', '#cfcfcf']);
+    if (p && p.guarding) icons.push(['🛡', '#8fd0ff']);
+    if (p && p.peeking) icons.push(['👀', '#ffd98a']);
+    if (p && p.inFoot) icons.push(['🦶', '#ff8fcf']);
+    // şüphe barı
+    if (p && p.suspicion != null) {
+      var sv = Math.max(0, Math.min(100, p.suspicion)) / 100;
+      ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(x - w / 2 + 10, y + 3, w - 20, 4);
+      ctx.fillStyle = sv >= 0.7 ? '#ff4d3a' : sv >= 0.4 ? '#ffb347' : '#7ee0a0';
+      ctx.fillRect(x - w / 2 + 10, y + 3, (w - 20) * sv, 4);
+      if (sv >= 0.7) { ctx.font = '800 10px Inter, system-ui, sans-serif'; ctx.fillStyle = '#ff8a7a'; ctx.textAlign = 'center'; ctx.fillText('ŞÜPHELİ', x, y + 15); ctx.textAlign = 'left'; }
+    }
     if (v.kind === 'okey' && v.rules && v.rules.esli && v.me >= 0 && p && p.team === v.players[v.me].team) icons.push(['♥', '#ff8fb0']);
     icons.forEach(function (ic, i) {
       var ix = x - w / 2 - 14 - i * 24, iy = y - h / 2;
