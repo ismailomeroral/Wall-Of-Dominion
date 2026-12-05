@@ -105,7 +105,7 @@
       var self = this;
       this.emit(r.events);
       r.events.forEach(function (e) { self.react(e); });
-      var turnChanged = r.events.some(function (e) { return ['draw', 'discard', 'open', 'meld', 'add', 'show', 'roundEnd', 'turn', 'footSwap', 'footEnd', 'footCaught', 'footCross'].indexOf(e.t) >= 0; });
+      var turnChanged = r.events.some(function (e) { return ['draw', 'discard', 'open', 'meld', 'add', 'show', 'roundEnd', 'turn', 'footSwap', 'footTake', 'footEnd', 'footCaught', 'footCross'].indexOf(e.t) >= 0; });
       if (turnChanged) this.schedule();
     }
     return r;
@@ -133,6 +133,7 @@
     var ap = s.players[s.turn];
     if (this.auto[ap.id]) {
       this.later(rand(s.phase === 'draw' ? 900 : 700, s.phase === 'draw' ? 1500 : 1300, rng), function () {
+        if (self.autoPut(self.state.turn)) return;   // önce ayağa karşılık taşını koy
         var a = OB.decide(self.state, self.state.turn, rng);
         if (!a) { self.later(800, function () { self.schedule(); }); return; }
         var r = self.dispatch(a);
@@ -154,6 +155,7 @@
         if (self.state.seq !== seq0) return;
         var st = self.state, p = st.players[st.turn];
         var keep = {}; if (st.footGames[st.turn]) keep[st.footGames[st.turn].tile] = 1;
+        self.autoPut(st.turn);
         if (st.phase === 'draw') self.dispatch({ type: 'draw', pid: p.id, from: 'deck', afk: true });
         else self.dispatch({ type: 'discard', pid: p.id, tile: OB.chooseDiscard(st, st.turn, keep).id, afk: true });
       });
@@ -280,7 +282,12 @@
     // bot yancı patronunu uyarır
     this.yanciReact('hand', { pid: pid, a: a, r: r });
   };
-  OkeyHost.prototype.footIn = function (pid, a, r) { if (this.state) this.feet[pid] = { a: a, r: Math.min(1.25, r) }; };
+  OkeyHost.prototype.footIn = function (pid, a, r) {
+    var s = this.state; if (!s) return;
+    var i = this.idx(pid), g = s.footGames[i];
+    if (g && g.stage === 'wait') return;   // boş ayak eşin ıstakasında bekliyor
+    this.feet[pid] = { a: a, r: Math.min(1.25, r) };
+  };
   OkeyHost.prototype.footRet = function (pid, tile) { this.footRets[pid] = tile; };
   // Biri ıstakasının yanına uzanan ayaktaki taşı kaptı: eşse takas, rakipse taş düşer
   OkeyHost.prototype.footGrab = function (pid, carrierPid, ret) {
@@ -289,15 +296,24 @@
     var g = s.footGames[ci]; if (!g || gi < 0 || gi === ci) return { ok: false, error: 'Ayak çekildi.' };
     var cf = this.feet[carrierPid]; if (!cf) return { ok: false };
     if (dist(cf, this.home(gi)) > 0.62) return { ok: false, error: 'Ayak uzakta.' };
-    if (gi === g.partner) {
-      var ph = s.players[gi].hand;
-      if (ret == null || !ph.some(function (t) { return t.id === ret; })) ret = OB.chooseDiscard(s, gi, null).id;
-      return this.dispatch({ type: 'footSwap', pid: carrierPid, sys: true, ret: ret });
-    }
+    if (g.stage === 'wait') return { ok: false, error: 'Taşı zaten aldın: şimdi ayağa bir taş koy.' };
+    if (gi === g.partner) return this.dispatch({ type: 'footTake', pid: carrierPid, sys: true });
     return this.dispatch({ type: 'footCaught', pid: carrierPid, sys: true, by: pid });
   };
 
   OkeyHost.prototype.home = function (i) { return { a: this.seatAngle(i), r: 1.0 }; };
+  // i, eşinin ayağına karşılık taş koyması gerekiyorsa en gereksiz taşını koyar
+  OkeyHost.prototype.autoPut = function (i) {
+    var s = this.state; if (!s) return false;
+    var wait = Object.keys(s.footGames).some(function (k) { var g = s.footGames[k]; return g.stage === 'wait' && g.partner === i; });
+    if (!wait) return false;
+    var p = s.players[i], keep = {};
+    if (s.footGames[i] && s.footGames[i].tile != null) keep[s.footGames[i].tile] = 1;
+    var t = this.footRets[p.id];
+    if (t == null || !p.hand.some(function (x) { return x.id === t; })) t = (OB.chooseDiscard(s, i, keep) || p.hand[0]).id;
+    delete this.footRets[p.id];
+    return this.dispatch({ type: 'footPut', pid: p.id, tile: t }).ok;
+  };
 
   // ---------------- masa altı simülasyonu ----------------
   OkeyHost.prototype.pushBack = function (pid, i) { this.feet[pid] = this.home(i); this.pushedAt = this.pushedAt || {}; this.pushedAt[pid] = Date.now(); };
@@ -348,9 +364,15 @@
       var i = +k, g = s.footGames[i]; if (!g || done[i]) return;
       var carrierPid = s.players[i].id, cf = self.feet[carrierPid]; if (!cf) return;
       var partnerPid = s.players[g.partner].id;
+      if (g.stage === 'wait') {
+        // boş ayak eşin ıstakasının dibinde karşılık taşını bekler
+        var hp = self.home(g.partner); self.feet[carrierPid] = { a: hp.a + 0.08, r: 0.86 };
+        if (now - g.waitAt > s.rules.footPutMs) { done[i] = 1; self.autoPut(g.partner); }
+        return;
+      }
       // iki taraf aynı anda masanın altındaysa: sürpriz!
       for (var q = 0; q < games.length; q++) {
-        var j = +games[q]; if (j === i || done[j] || !s.footGames[j]) continue;
+        var j = +games[q]; if (j === i || done[j] || !s.footGames[j] || s.footGames[j].stage === 'wait') continue;
         var of = self.feet[s.players[j].id];
         if (of && dist(cf, of) < R && !self.recentlyPushed(carrierPid) && !self.recentlyPushed(s.players[j].id)) {
           done[i] = done[j] = 1;
@@ -378,17 +400,16 @@
         self.contact[i] = (self.contact[i] || 0) + 50;
         if (self.contact[i] >= 250) {
           done[i] = 1; self.contact[i] = 0;
-          var ret = self.footRets[partnerPid];
-          var ph = s.players[g.partner].hand;
-          if (ret == null || !ph.some(function (t) { return t.id === ret; })) ret = OB.chooseDiscard(s, g.partner, null).id;
-          self.dispatch({ type: 'footSwap', pid: carrierPid, sys: true, ret: ret });
-          delete self.footRets[partnerPid];
+          // bot eş taşı alır, biraz sonra ayağa karşılığını koyar
+          self.dispatch({ type: 'footTake', pid: carrierPid, sys: true });
+          var gp = g.partner;
+          self.later(rand(1200, 2600, rng), function () { if (self.state && self.state.phase !== 'over') self.autoPut(gp); }, true);
           return;
         }
       } else self.contact[i] = 0;
       if (now > g.until) { done[i] = 1; self.dispatch({ type: 'footEnd', pid: carrierPid, sys: true }); }
       // bot taşıyan, insan eşi uzun süre almazsa ayağını çeker
-      else if (self.auto[carrierPid] && now - g.at > 30000) { done[i] = 1; self.dispatch({ type: 'footBack', pid: carrierPid }); }
+      else if (self.auto[carrierPid] && now - g.at > 30000 && g.stage !== 'wait') { done[i] = 1; self.dispatch({ type: 'footBack', pid: carrierPid }); }
     });
     // yayın (10 Hz)
     if (!this._lastUnder || now - this._lastUnder > 100) {
@@ -397,7 +418,7 @@
       this.stream({
         t: 'under', cat: { a: c.a, r: c.r },
         feet: st2.players.map(function (p, i) { var f = self.feet[p.id] || self.home(i); return { pid: p.id, a: f.a, r: f.r }; }),
-        games: Object.keys(st2.footGames).map(function (k) { var g = st2.footGames[k]; return { pid: st2.players[+k].id, partner: st2.players[g.partner].id, left: Math.max(0, g.until - now) }; }),
+        games: Object.keys(st2.footGames).map(function (k) { var g = st2.footGames[k]; return { pid: st2.players[+k].id, partner: st2.players[g.partner].id, stage: g.stage || 'carry', left: Math.max(0, g.until - now) }; }),
         peek: st2.players.filter(function (p) { return p.peekUntil > now; }).map(function (p) { return p.id; })
       });
     }

@@ -62,8 +62,33 @@
 
   OkeyScene.prototype.updateSeats = function (t) {
     KH.Scene.prototype.updateSeats.call(this, t);
+    var v = this.view, uv = this.uv, games = (v && v.footGames) || [], self = this;
+    var feet = uv && uv.state && Date.now() - (uv.stateAt || 0) < 1500 ? uv.state.feet || [] : [];
     this.seats.forEach(function (s) {
+      // masanın altından ayak uzatan: sandalyede aşağı kayar, omuzları düşer, gözleri aşağıda; ayak oynadıkça gövdesi kıpırdar,
+      // arada eşine kaçamak bakar. Ses yok: anlamak dikkatli bakana kalmış.
+      var g = s.local ? null : games.filter(function (x) { return x.pid === s.pid; })[0];
+      var reach = 0, moving = 0;
+      if (g) {
+        reach = 0.55;
+        var f = feet.filter(function (x) { return x.pid === s.pid; })[0];
+        if (f) {
+          var last = s._lastFoot;
+          if (last) moving = Math.min(1, Math.hypot(f.a - last.a, f.r - last.r) * 25);
+          s._lastFoot = { a: f.a, r: f.r };
+          reach = 0.45 + Math.max(0, 1 - f.r) * 0.5;      // r küçüldükçe (masanın ortasına/öbür yana) daha çok uzanır
+        }
+        if (g.stage === 'wait') reach += 0.3;               // eşin ıstakasına dayanmış, bekliyor
+        reach = Math.min(1, reach);
+      } else s._lastFoot = null;
+      s.footReach = (s.footReach || 0) + (reach - (s.footReach || 0)) * 0.06;
+      s.footJig = Math.max(moving, (s.footJig || 0) * 0.9);
+      s.lookDown = !!g && Math.sin(t / 1700 + s.phase) > -0.35;   // çoğunlukla aşağı, arada eşine kaçamak bakış
+      if (g && !s.lookDown) { var ps = self.seatByPid && self.seatByPid[g.partner]; if (ps) s.lookAt = ps; }
+      else if (s._footLook) s.lookAt = null;
+      s._footLook = !!g && !s.lookDown;
       var target = s.peekUntil && s.peekUntil > t ? 70 : 0;
+      target = Math.max(target, s.footReach * 30);
       s.bob = (s.bob || 0) + (target - (s.bob || 0)) * 0.12;
       if (s.toastUntil && s.toastUntil > t && Math.random() < 0.0015) { s.toastBites = Math.min(3, (s.toastBites || 0) + 1); s.blinkUntil = t + 300; }
     });
@@ -514,13 +539,16 @@
         this.setExpr(seat, 'shock', 2000); S.yalan();
         this.say(e.pid, 'Ocakçı gördü… +' + e.amount, 2000, 'bad');
         return sleep(700);
+      // ayak altı sessizdir: ses ya da balon yok; ele veren yalnızca oyuncunun beden dili (bkz. updateSeats)
       case 'footStart':
-        S.rustle(); this.underTable(seat); this.underTable(this.seatByPid[e.partner]);
-        this.say(e.pid, '(masanın altında bir hışırtı)', 1500);
-        return sleep(150);
+        if (seat) { seat.footT0 = this.time; seat.flinch = 0.25; }
+        return sleep(60);
+      case 'footTake':
+        if (seat) seat.flinch = 0.2;
+        return sleep(40);
       case 'footSwap':
-        S.rustle(); this.underTable(seat); this.underTable(this.seatByPid[e.partner]);
-        return sleep(150);
+        if (seat) { seat.flinch = 0.25; seat.footDoneT = this.time; }
+        return sleep(60);
       case 'footCaught': {
         S.slap(); this.shakeT = 220;
         this.say(e.pid, 'Ay! Ayağım!', 1800, 'bad'); this.setExpr(seat, 'shock', 1800);
@@ -888,7 +916,7 @@
       var me = v.players[v.me];
       this.uv.drawKnees(ctx, kr, t, me.avatar);
       var g = (v.footGames || []).filter(function (x) { return x.pid === me.id; })[0];
-      this.hint2(ctx, '🦶 Taş ayak parmaklarında · körlemesine eşine uzan (fare: yön ve uzaklık) · eşin alana kadar bekler · Esc: ayağını çek', W / 2, kr.y + 18);
+      this.hint2(ctx, g && g.stage === 'wait' ? '🦶 Eşin taşı aldı · ayağın onun ıstakasının dibinde, karşılık taşını koymasını bekle (' + Math.ceil(Math.max(0, g.putLeft) / 1000) + ' sn)' : '🦶 Taş ayak parmaklarında · körlemesine eşine uzan (fare: yön ve uzaklık) · eşin alana kadar bekler · Esc: ayağını çek', W / 2, kr.y + 18);
     }
     // gelen ayaklar: ıstakanın hemen arkasından yükselir (üst katmanda, düğmelerin üstünde)
     var fx = this.fxCtx;

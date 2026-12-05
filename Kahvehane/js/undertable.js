@@ -181,23 +181,26 @@
     st.games.forEach(function (gm) {
       if (gm.pid === self.opts.me) return;
       var f = self.footOf(gm.pid); if (!f) return;
+      var wait = gm.stage === 'wait';
+      if (wait && gm.partner !== self.opts.me) return;
       var d = Math.hypot(f.x - 0, f.z - 1.0);
-      if (d > 0.62) return;
-      var prox = 1 - d / 0.62;
+      // ayak ancak ıstakanın dibine gelince sessizce görünür (uzaktan gelişi ses/sarsıntı yapmaz)
+      if (d > 0.42) return;
+      var prox = 1 - d / 0.42;
       var pi = self.pidx(gm.pid), p = self.players[pi]; if (!p) return;
       var av = A.normalize(p.avatar);
-      var x = W / 2 + f.x * W * 0.42, rise = 18 + prox * 120;
-      var wob = Math.sin(t / 130 + pi) * 4 * (0.4 + prox);
+      var x = W / 2 + f.x * W * 0.42, rise = 10 + prox * 95;
+      var wob = Math.sin(t / 130 + pi) * 3 * (0.4 + prox) * (wait ? 0.5 : 1);
       var k = Math.min(1.25, W / 1200) * (0.85 + prox * 0.3);
-      var box = bareFootUp(ctx, x + wob, rackTop + 8, rise, k, av.skin, t, true);
-      out.push({ carrier: gm.pid, prox: prox, partner: gm.partner === self.opts.me });
-      self.hits.push({ type: 'footTile', carrier: gm.pid, x0: box.x0, x1: box.x1, y0: box.y0, y1: box.y1 });
+      var box = bareFootUp(ctx, x + wob, rackTop + 8, rise, k, av.skin, t, !wait, wait);
+      out.push({ carrier: gm.pid, prox: prox, partner: gm.partner === self.opts.me, wait: wait });
+      self.hits.push({ type: wait ? 'footDrop' : 'footTile', carrier: gm.pid, x0: box.x0 - 14, x1: box.x1 + 14, y0: box.y0 - 20, y1: box.y1 });
     });
     return out;
   };
 
   // Dikine kalkmış çıplak ayak (tabanı bize dönük), parmaklar yukarıda; taş başparmakla ikinci parmak arasında
-  function bareFootUp(ctx, x, baseY, rise, k, skin, t, withTile) {
+  function bareFootUp(ctx, x, baseY, rise, k, skin, t, withTile, waiting) {
     var top = baseY - rise;
     var w = 46 * k, h = 112 * k;
     ctx.save();
@@ -264,10 +267,19 @@
       ctx.beginPath(); ctx.ellipse(0, 0, toes[0][2], toes[0][3] * 0.9, 0, 0, TAU); ctx.fill(); ctx.stroke();
       ctx.restore();
     }
+    if (waiting) {
+      // boş ayak: parmaklar açık, karşılık taşı bekliyor (yalnızca taşı alan görür)
+      var pul = 0.5 + 0.5 * Math.sin(t / 240);
+      ctx.save(); ctx.translate(-w * 0.16, -h * 0.62);
+      ctx.setLineDash([4, 4]); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,214,120,' + (0.35 + pul * 0.4) + ')';
+      U2rr(ctx, -15 * k, -42 * k, 30 * k, 42 * k, 5 * k); ctx.stroke(); ctx.setLineDash([]);
+      ctx.restore();
+    }
     ctx.restore();
     box = { x0: x - w * 0.9, x1: x + w * 0.9, y0: top - 30 * k, y1: baseY };
     return box;
   }
+  function U2rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
   UnderView.bareFootUp = bareFootUp;
 
   // Masa altında oturan birinin bacağı: kalça → diz → bilek, pantolon + çıplak ayak (gerçekçi, perspektifli)

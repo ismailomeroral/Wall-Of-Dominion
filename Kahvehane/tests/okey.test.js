@@ -101,6 +101,21 @@ assert.ok(r.ok, r.error);
 assert.ok(s.players[2].hand.some(t => t.id === aTile) && s.players[0].hand.some(t => t.id === cRet));
 assert.strictEqual(O.eventsFor(r.events, 'b').filter(e => e.t === 'footGot').length, 0);
 assert.strictEqual(total(s), 106);
+// iki adımlı alışveriş: eş taşı alır, sonra karşılığını ayağa koyar
+s.players.forEach(p => { p.footReady = 0; });
+const a2 = s.players[0].hand[4].id, an0 = s.players[0].hand.length, cn0 = s.players[2].hand.length;
+assert.ok(O.apply(s, { type: 'footStart', pid: 'a', tile: a2, now: now + 9600 }).ok);
+r = O.apply(s, { type: 'footTake', pid: 'a', sys: true, now: now + 9700 }); assert.ok(r.ok, r.error);
+assert.strictEqual(s.players[2].hand.length, cn0 + 1); assert.strictEqual(s.players[0].hand.length, an0 - 1);
+assert.ok(O.viewFor(s, 2, now + 9700).footWait, 'eş karşılık koymalı');
+assert.ok(!r.events.some(e => e.t === 'footStart' || e.t === 'footSwap'), 'alma sırasında herkese duyurulan bir şey yok');
+assert.ok(!O.apply(s, { type: 'footBack', pid: 'a', now: now + 9750 }).ok, 'karşılık gelmeden ayak çekilmez');
+r = O.apply(s, { type: 'footPut', pid: 'b', tile: s.players[1].hand[0].id, now: now + 9800 }); assert.ok(!r.ok, 'yalnız eş koyar');
+const put = s.players[2].hand[0].id;
+r = O.apply(s, { type: 'footPut', pid: 'c', tile: put, now: now + 9800 }); assert.ok(r.ok, r.error);
+assert.ok(s.players[0].hand.some(t => t.id === put) && s.players[2].hand.some(t => t.id === a2));
+assert.strictEqual(s.players[0].hand.length, an0); assert.strictEqual(s.players[2].hand.length, cn0);
+assert.ok(!s.footGames[0]); assert.strictEqual(total(s), 106);
 // yakalanma: +101, taş elde kalır, taş sayısı değişmez
 const bTile = s.players[1].hand[0].id, pen0 = s.players[1].roundPen, bn = s.players[1].hand.length;
 r = O.apply(s, { type: 'footStart', pid: 'b', tile: bTile, now: now + 10000 }); assert.ok(r.ok, r.error);

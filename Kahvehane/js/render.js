@@ -764,6 +764,9 @@
     b.setTransform(k * d, 0, 0, k * d, 150 * k * d, 280 * k * d);
     var tilt = s.look * 0.08;
     var hx = s.look * 6, hy = breath * 0.6;
+    // masanın altında ayak oynatan: gövde kıpırdar, baş öne düşer
+    if (s.footJig > 0.02) { hx += Math.sin(t / 55 + s.phase) * s.footJig * 4; tilt += Math.sin(t / 85) * s.footJig * 0.035; }
+    if (s.footReach > 0.05) { hy += s.footReach * 5; tilt += Math.sin(t / 2300 + s.phase) * 0.03 * s.footReach; }
     // kaş-göz hareketi
     var gs = s.gest, gp = 0, gname = null;
     if (gs) {
@@ -784,7 +787,7 @@
     var connected = v.players[s.idx] && v.players[s.idx].connected !== false;
     A.drawBack(b, s.avatar, { hx: hx, hy: hy, tilt: tilt });
     A.drawTorso(b, s.avatar, { breath: breath * 0.4 });
-    A.drawHead(b, s.avatar, { hx: hx, hy: hy, tilt: tilt, expr: s.expr, blink: t < s.blinkUntil && gname !== 'wink', lookX: s.look, lookY: 0.35, gest: gname, gp: gp });
+    A.drawHead(b, s.avatar, { hx: hx, hy: hy, tilt: tilt, expr: s.expr, blink: t < s.blinkUntil && gname !== 'wink', lookX: s.look, lookY: s.lookDown ? 0.95 : 0.35, gest: gname, gp: gp });
     // masa hizasının altını yumuşakça sönümle
     var cutLocal = (cut - sc.p.y) / k;
     b.globalCompositeOperation = 'destination-out';

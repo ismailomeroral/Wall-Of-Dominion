@@ -310,7 +310,7 @@
       '<div><b>💨 Nargile (N ya da nargileye tıkla):</b> içen dumanı masaya üfler; masanın üstü sise gömülür, herkes sisli görür (8 sn). İçen kişi bir taşını desteye ya da bir rakibe sürükleyip değiştirir. Uzanan elin yalnızca dumanda gölgesi görünür; boşa sürükleyip şaşırtmaca da yapabilirsin.</div>' +
       '<div><b>🛡 Istakanı koru (Space ya da ıstakanın üst çıtasına tıkla):</b> elini ıstakanın üstüne kapat; o sırada çalmaya gelenin eline şaplak!</div>' +
       '<div><b>🌬 Dumanı dağıt (F ya da sise tıkla):</b> eline aldığın gazeteyle dumanı kısa süre dağıt.</div>' +
-      '<div><b>🦶 Ayak altı (taş seç + A, eşli):</b> masa ve ıstaka biraz yukarı kayar, sadece dizlerini görürsün: fareyle körlemesine eşine uzan. Eşinin ıstakası sallanır, ayağın ıstakasının ardından görünür; o da taşı parmaklarının arasından ıstakasına sürükleyip alır (seçili taşı karşılık gider). Eşin alana kadar ayak bekler; Esc ile ayağını çekersin. Ayak bir rakibin ıstakasına uzanırsa o yakalar: +101 ceza, taş sende kalır. Kedi, garson ya da başka bir ayak çarparsa ayağın geri itilir; iki taş aynı anda dolaşırsa yanlış kişiye gidebilir. Taş asla yere düşmez.</div>' +
+      '<div><b>🦶 Ayak altı (taş seç + A, eşli):</b> masa ve ıstaka biraz yukarı kayar, sadece dizlerini görürsün: fareyle körlemesine eşine uzan. Eşinin ıstakası sallanır, ayağın ıstakasının ardından görünür; o da taşı parmaklarının arasından ıstakasına sürükleyip alır, sonra karşılığında kendi taşlarından birini ayağın üstüne sürükleyip koyar (20 sn içinde koymazsa en gereksiz taşı kendiliğinden gider; koymadan taş atamaz). Ses ya da uyarı yok: ayağın geldiğini veren oyuncunun beden dilinden anlarsın (sandalyede aşağı kayar, gözleri aşağıda, ayağı oynadıkça kıpırdar). Eşin alana kadar ayak bekler; Esc ile ayağını çekersin. Ayak bir rakibin ıstakasına uzanırsa o yakalar: +101 ceza, taş sende kalır. Kedi, garson ya da başka bir ayak çarparsa ayağın geri itilir; iki taş aynı anda dolaşırsa yanlış kişiye gidebilir. Taş asla yere düşmez.</div>' +
       '<div><b>👀 Masaya eğil (E ya da masanın kenarına tıkla):</b> masa yukarı kayar, altta çıplak ayaklar görünür; taş taşıyan ayağa çarpıp geri it (şüphe barı dolar).</div>' +
       '<div><b>🙃 Ters okey (taş seç + R ya da sağ tık):</b> taşı okey diye kapalı koyarsın; açarken/işlerken okey sayılır. Masadaki bütün okeyler ters durur. 20 sn içinde kapalı taşa tıklayıp itiraz edilebilir: sahteyse koyan +101, itiraz eden −51; gerçek okeyse itiraz eden +101.</div>' +
       '<div><b>Avatarlara tıkla / G:</b> kaş-göz yap (göz kırp, kaş kaldır, gözle işaret…), suçla, (dumandaysan) çal, (eşinse) ayak altından ver. Bot eşine göz kırparsan ya da burnunu kaşırsan sana masanın altından taş uzatır; “şşş” yaparsan bir süre kimseyi ispiyonlamaz.</div>' +
@@ -943,6 +943,10 @@
         else hint = 'Taşı “Buraya at” yuvasına sürükle ya da “At”a bas.';
       } else hint = me.opened ? 'Taşları pere sürükleyerek işle; sonra bir taşı “Buraya at” yuvasına at.' : 'Taşları boşlukla grupla (altında toplamı yazar). “Seri diz” senin için dener.';
     }
+    if (v.footWait) {
+      btns.unshift(['gold pulse', 'footPut', '🦶 ' + (selTile ? 'Seçili taşı eşinin ayağına koy' : 'Ayağa koyacağın taşı seç'), !selTile]);
+      hint = '🦶 Eşinin taşını aldın; ayağı ıstakanın dibinde bekliyor. Karşılığında bir taşını ayağına sürükle (ya da seç ve koy). Koymadan taş atamazsın.';
+    }
     btns.push(['ghost small', 'arrSeri', '⇆ Seri diz']);
     btns.push(['ghost small', 'arrCift', '⇆ Çift diz']);
     btns.push(['ghost small', 'arrSort', '⇆ Sırala']);
@@ -1018,6 +1022,7 @@
       }
       case 'flipAsk': break;
       case 'footBack': this.act({ type: 'footBack' }); break;
+      case 'footPut': this.footPut(this.sel.length === 1 ? this.sel[0] : null); break;
       case 'foot':
         if (this.sel.length) selTile = this.sel[this.sel.length - 1];
         if (selTile == null) { this.hint('Önce eşine vereceğin taşı seç (ya da taşı eşinin üstüne sürükle).', true); break; }
@@ -1228,24 +1233,21 @@
     var g = $('screen-game'); g.classList.remove('cam-knees'); g.classList.remove('cam-peek');
   };
   // Biri ıstakamın yanına ayak uzattı
+  // Ses, bildirim yok: gelen ayağı ya ıstakanın dibinde fark edersin ya da veren oyuncunun beden dilinden
+  // (sandalyede aşağı kayması, gözlerini aşağı indirmesi, ayağı oynadıkça kıpırdaması) anlarsın.
   GameSession.prototype.onIncoming = function (list) {
     var rk = document.querySelector('.rack');
-    this._shake = list.some(function (x) { return x.prox > 0.5; }) ? 2 : list.length ? 1 : 0;
-    if (rk) { rk.classList.toggle('shaking', this._shake === 1); rk.classList.toggle('shaking-hard', this._shake === 2); }
-    var self = this;
-    list.forEach(function (x) {
-      self._footSeen = self._footSeen || {};
-      if (self._footSeen[x.carrier] && Date.now() - self._footSeen[x.carrier] < 12000) return;
-      self._footSeen[x.carrier] = Date.now();
-      S.rustle();
-      toast(x.partner ? '🦶 Eşin masanın altından taş uzatıyor! Ayağındaki taşı ıstakana sürükle (seçili taşın karşılık gider).' : '🦶 Bir ayak ıstakana uzandı! Taşı kaparsan düşürürsün.');
-    });
+    var touch = list.some(function (x) { return x.prox > 0.75 && !x.wait; });
+    if (rk) { rk.classList.toggle('shaking', touch); rk.classList.remove('shaking-hard'); }
   };
   GameSession.prototype.footGrab = function (carrier, slot) {
-    var ret = this.sel.length ? this.sel[this.sel.length - 1] : null;
     if (slot != null) this.pendingSlot = slot;
-    this.sendStream({ t: 'footGrab', carrier: carrier, ret: ret });
-    S.tile();
+    this.sendStream({ t: 'footGrab', carrier: carrier });
+  };
+  // aldığın taşın karşılığını eşinin ayağına koy
+  GameSession.prototype.footPut = function (id) {
+    if (id == null) { this.hint('Eşinin ayağına koymak için ıstakandan bir taşı ayağa sürükle (ya da bir taş seçip ayağa dokun).', true); return; }
+    this.act({ type: 'footPut', tile: id }); this.sel = [];
   };
 
   GameSession.prototype.onPrivate = function (e) {
@@ -1253,7 +1255,10 @@
     var lbl = function (t) { return t.fake ? 'sahte okey' : OK.COLOR_INFO[t.c].name + ' ' + t.n; };
     if (e.t === 'steal') { toast('🎩 ' + lbl(e.gave) + ' verdin, ' + lbl(e.got) + ' aldın ' + (e.from === 'deck' ? '(desteden)' : '(' + n(e.from) + ')') + '. Kimse görmedi… umarım.'); if (this.newTiles) this.newTiles[e.got.id] = Date.now(); }
     if (e.t === 'robbed') { toast('😠 Istakandaki ' + lbl(e.lost) + ' gitmiş, yerine ' + lbl(e.got) + ' gelmiş! Biri dumanın arkasından çaldı…', true); if (this.newTiles) this.newTiles[e.got.id] = Date.now(); }
-    if (e.t === 'footGot') { toast('🦶 Masanın altından ' + lbl(e.tile) + ' geldi (' + n(e.from) + ').'); if (this.newTiles) this.newTiles[e.tile.id] = Date.now(); }
+    if (e.t === 'footGot') {
+      toast('🦶 Masanın altından ' + lbl(e.tile) + ' geldi (' + n(e.from) + ').' + (e.put ? ' Karşılığında ıstakandan bir taşı eşinin ayağına sürükle.' : ''));
+      if (this.newTiles) this.newTiles[e.tile.id] = Date.now();
+    }
   };
 
   GameSession.prototype.showOkeyResults = function () {
@@ -1352,6 +1357,8 @@
     if (d.incoming === 'foot') { G.footGrab(d.carrier, null); G.renderRack(); return; }
     if (d.incoming) { G.renderRack(); return; }
     G.renderRack();
+    var fd = (G.scene.underHits || []).filter(function (q) { return q.type === 'footDrop' && e.clientX >= q.x0 && e.clientX <= q.x1 && e.clientY >= q.y0 && e.clientY <= q.y1; })[0];
+    if (fd && d.ids && d.ids.length === 1) { G.footPut(d.ids[0]); return; }
     var rk = document.querySelector('.rack');
     if (rk && e.clientY > rk.getBoundingClientRect().top) return;
     var sr = $('scene').getBoundingClientRect(), h = G.scene.hitTest(e.clientX - sr.left, e.clientY - sr.top);
@@ -1383,6 +1390,7 @@
     var h = null; G.scene.underHits.forEach(function (q) { if (e.clientX >= q.x0 && e.clientX <= q.x1 && e.clientY >= q.y0 && e.clientY <= q.y1) h = q; });
     if (!h) return;
     e.preventDefault(); e.stopPropagation();
+    if (h.type === 'footDrop') { G.footPut(G.sel.length === 1 ? G.sel[0] : null); return; }
     G._pd = { incoming: 'foot', carrier: h.carrier, face: null, x0: e.clientX, y0: e.clientY, pid: e.pointerId };
   }, true);
   window.addEventListener('pointermove', function (e) {
@@ -2069,7 +2077,7 @@
     if (m.t === 'act' && lobby.started && lobby.host) {
       var a = Object.assign({}, m.a, { pid: mem.pid });
       delete a.sys; delete a.yanci; delete a.now;
-      var ALLOWED = lobby.host.kind === 'kule' ? ['play', 'reflect', 'accept', 'grab', 'placed', 'collapse', 'punchOk'] : lobby.host.kind === 'okey' ? ['draw', 'open', 'meld', 'add', 'discard', 'show', 'smoke', 'steal', 'guard', 'fan', 'peek', 'tea', 'footStart', 'footBack', 'accuse', 'flip'] : ['play', 'draw', 'pass', 'accept', 'bluff', 'challenge', 'knock', 'catch'];
+      var ALLOWED = lobby.host.kind === 'kule' ? ['play', 'reflect', 'accept', 'grab', 'placed', 'collapse', 'punchOk'] : lobby.host.kind === 'okey' ? ['draw', 'open', 'meld', 'add', 'discard', 'show', 'smoke', 'steal', 'guard', 'fan', 'peek', 'tea', 'footStart', 'footBack', 'footPut', 'accuse', 'flip'] : ['play', 'draw', 'pass', 'accept', 'bluff', 'challenge', 'knock', 'catch'];
       if (ALLOWED.indexOf(a.type) < 0) return;
       var r = lobby.host.dispatch(a);
       if (!r.ok) net.send(conn, { t: 'err', msg: r.error });
