@@ -293,7 +293,7 @@
       ctx.fillText(label, to.x + ux * 16, to.y + uy * 16 + 4);
     };
     arrow(tP, inP, '#ffd98a', 'it');
-    if (!(sim.turn && sim.turn.cur && sim.turn.cur.tekel)) arrow(tP, outP, '#9fe0b4', 'çek');
+    if (!(sim.turn && sim.turn.cur && sim.turn.cur.tekel) && sim.feel && sim.feel.grip) arrow(tP, outP, '#9fe0b4', 'çek');
     ctx.restore();
   };
   Kule3D.prototype.drawHand = function (ctx, sim, v, st) {
@@ -306,6 +306,23 @@
     var av = A.normalize(p.avatar), k = clamp(pt.s / 95, 0.45, 2.2);
     ctx.save(); ctx.globalAlpha = 0.62;
     A.drawHand(ctx, av, pt.x, pt.y, Math.atan2(-Math.cos(0.35), -Math.sin(0.35)) - Math.PI / 2, k, { open: open });
+    ctx.restore();
+    if (st === 'push' && this.mine() && sim.feel) Kule3D.gauge(ctx, pt.x + 34, pt.y - 30, sim.feel);
+  };
+  // direnç göstergesi: yeşil = blok kayıyor (gevşek), kırmızı = zorlanıyor (sıkı)
+  Kule3D.gauge = function (ctx, x, y, fe) {
+    var strain = clamp(fe.f * 1.6 * (1 - fe.slide * 0.9), 0, 1), h = 54, w = 10;
+    ctx.save();
+    ctx.fillStyle = 'rgba(15,8,4,.75)'; ctx.fillRect(x - 3, y - 3, w + 6, h + 6);
+    var col = 'hsl(' + Math.round(120 - strain * 120) + ',70%,52%)';
+    var fh = Math.max(3, h * clamp(fe.f * 1.4, 0, 1));
+    ctx.fillStyle = col; ctx.fillRect(x, y + h - fh, w, fh);
+    ctx.strokeStyle = 'rgba(255,240,210,.6)'; ctx.lineWidth = 1; ctx.strokeRect(x, y, w, h);
+    ctx.font = '700 11px system-ui, sans-serif'; ctx.textAlign = 'left'; ctx.fillStyle = col;
+    var txt = fe.f < 0.08 ? '' : strain > 0.6 ? 'sıkı!' : strain > 0.3 ? 'zorlanıyor' : 'kayıyor';
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(15,8,4,.8)';
+    if (txt) { ctx.strokeText(txt, x + w + 6, y + h - 4); ctx.fillText(txt, x + w + 6, y + h - 4); }
+    if (fe.grip) { ctx.fillStyle = '#9fe0b4'; ctx.strokeText('✋ tutabilirsin', x + w + 6, y + 10); ctx.fillText('✋ tutabilirsin', x + w + 6, y + 10); }
     ctx.restore();
   };
   Kule3D.prototype.drawSmoke = function (ctx, t) {

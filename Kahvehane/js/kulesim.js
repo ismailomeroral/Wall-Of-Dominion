@@ -5,8 +5,13 @@
   'use strict';
   var KH = root.KH = root.KH || {};
   var PH = KH.Phys, V = PH.v;
-  var LEAD = 0.5, BL = 0.75, BH = 0.15, BW = 0.25, GAP = 0.505, LVH = 0.3;
-  var FMAX = 340, KSPR = 420, KDMP = 22;
+  var LEAD = 0.55, BL = 0.75, BH = 0.15, BW = 0.25, GAP = 0.505, LVH = 0.3;
+  var FMAX = 340, KSPR = 520, KDMP = 26;
+  // sürtünme: dinlenen kule sağlam; yalnızca elle oynanan bloğun temasları onun "tutunmasına" göre
+  var MU_REST = 0.55, MU_TABLE = 0.6, GRIP = { loose: 0.06, mid: 0.16, tight: 0.34 };
+  // gevşek blok üstündeki yükü taşımaz: sürtünmesi yükten bağımsız küçük bir değerle sınırlı (temas başına N)
+  var CAP = { loose: 2.6, mid: 7.5, tight: 0 };
+  var GRIP_OUT = 0.16;   // ucu bu kadar dışarı çıkınca parmakla tutup çekebilirsin
 
   function rng(seed) { return function () { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }; }
 
@@ -22,7 +27,8 @@
   // ---------- kule kurulumu (tohumdan; her istemcide aynı) ----------
   KuleSim.prototype.build = function (towerId, seed, levels, snap) {
     var r = rng(seed || 1);
-    var w = new PH.World({ g: -100, iter: 12, sub: 4 });
+    var w = new PH.World({ g: -100, iter: 6, sub: 8 });
+    w.linDamp = 0.6; w.angDamp = 2; w.jitV = 0.01; w.jitW = 0.02;
     w.add({ id: 'table', he: [9, 0.5, 9], p: [0, -0.5, 0], static: true, mu: 0.6 });
     this.blocks = [];
     for (var k = 0; k < levels; k++) {
@@ -31,12 +37,30 @@
         var off = (i - 1) * GAP + (r() - 0.5) * 0.003;
         var odd = k % 2 === 1;
         var p = odd ? [off, k * LVH + BH, (r() - 0.5) * 0.01] : [(r() - 0.5) * 0.01, k * LVH + BH, off];
-        var b = w.add({ id: 'b' + k + '_' + i, he: [BL, BH, BW], p: p, q: odd ? V.qaxis([0, 1, 0], Math.PI / 2) : [1, 0, 0, 0], mass: 1, mu: loose ? 0.1 : 0.45 });
+        var b = w.add({ id: 'b' + k + '_' + i, he: [BL, BH, BW], p: p, q: odd ? V.qaxis([0, 1, 0], Math.PI / 2) : [1, 0, 0, 0], mass: 1, mu: MU_REST });
         b.tone = r(); b.mid = i === 1;
+        b.loose = loose;
+        b.kind = loose ? 'loose' : (b.tone < 0.45 ? 'mid' : 'tight');
+        b.grip = GRIP[b.kind]; b.cap = CAP[b.kind];
         this.blocks.push(b);
       }
     }
     this.world = w;
+    var self = this;
+    w.muFn = function (A, B) {
+      var s = self.sel, act = (self.state === 'push' && s >= 0) ? self.blocks[s] : null;
+      if (act && (A === act || B === act)) {
+        var o = A === act ? B : A;
+        return o.static ? MU_TABLE * 0.6 : act.grip;
+      }
+      if (A.static || B.static) return MU_TABLE;
+      return MU_REST;
+    };
+    w.capFn = function (A, B) {
+      var s = self.sel, act = (self.state === 'push' && s >= 0) ? self.blocks[s] : null;
+      if (act && (A === act || B === act)) { var o = A === act ? B : A; return o.static ? 0 : act.cap; }
+      return 0;
+    };
     this.towerId = towerId;
     if (snap) w.restore(snap);
     w.asleep = true;
@@ -90,6 +114,7 @@
     this.role = 'sim';
     this.state = 'pick';
     this.sel = -1; this.finger = null; this.carry = null; this.attempts = 0;
+    this.punching = false; this.retries = 0; this.feel = null; this.placedIdx = -1;
     this.tremor = o.cur && o.cur.titrek ? 0.07 : 0.006;
     this.recordRest();
     this.turnStart = performance.now();
@@ -110,7 +135,7 @@
   KuleSim.prototype.release = function () { if (this.finger) this.finger.on = false; };
   // d: blok ekseni boyunca hedef yer değiştirme (fizik birimi); iterken -s yönünde artar
   KuleSim.prototype.setPush = function (d) {
-    var g = this.grabInfo; if (!g) return;
+    var g = this.grabInfo; if (!g || this.state !== 'push' || !this.finger) return;
     if (this.turn && this.turn.cur && this.turn.cur.tekel) d = g.s > 0 ? Math.min(d, 0) : Math.max(d, 0);   // yalnızca itebilir
     d = Math.max(-2.4, Math.min(2.4, d));
     var b = this.blocks[this.sel];
@@ -132,9 +157,10 @@
     if (this.role !== 'sim') { this.updateView(dt); return; }
     var w = this.world, self = this;
     if (this.bot) this.botStep(dt, t);
+    this.updateFreeze();
     // parmak kuvveti (titreme dahil)
     if (this.state === 'push' && this.finger && this.finger.on) {
-      var b = this.blocks[this.sel], an = this.anchorWorld();
+      var b = this.blocks[this.sel], an = this.anchorWorld(), g = this.grabInfo;
       var tr = this.tremor, tt = t / 1000;
       var jitter = [Math.sin(tt * 47) * tr + Math.sin(tt * 13.3) * tr * 0.6, Math.sin(tt * 31) * tr * 0.5, Math.cos(tt * 41) * tr + Math.sin(tt * 9.7) * tr * 0.6];
       var tgt = V.add(this.finger.target, jitter);
@@ -142,21 +168,64 @@
       var r = V.sub(an, b.p);
       var va = V.add(b.v, V.cross(b.w, r));
       var F = V.sub(V.mul(V.sub(tgt, an), KSPR), V.mul(va, KDMP));
+      // parmak bloğu yalnızca ucundan İTER; çekmek için uç kuleden yeterince çıkmış olmalı (tutulabilir)
+      var pushDir = V.mul(g.a, -g.s), fAx = V.dot(F, pushDir);
+      var u = V.dot(V.sub(b.p, [0, b.p[1], 0]), g.a);
+      var out = g.s * u + BL - 0.76;              // tutulan ucun kuleden taşan kısmı
+      var canGrip = out > GRIP_OUT && !(this.turn && this.turn.cur && this.turn.cur.tekel);
+      var lat = V.sub(F, V.mul(pushDir, fAx));
+      if (fAx < 0 && !canGrip) fAx = 0;            // tutamıyorsan çekemezsin: parmak uçtan ayrılır
+      // yanal kuvvet: itiyorsan sürtünme kadar (parmak ucu kayar), tutuyorsan daha fazlası
+      var latMax = canGrip ? 0.8 * Math.abs(fAx) + 25 : 0.45 * Math.abs(fAx);
+      var ll = V.len(lat); if (ll > latMax) lat = V.mul(lat, latMax / (ll || 1));
+      F = V.add(V.mul(pushDir, fAx), lat);
       var fl = V.len(F); if (fl > FMAX) F = V.mul(F, FMAX / fl);
-      w.applyForce(b, F, an);
+      if (fl > 0.5) w.applyForce(b, F, an); else w.wake();
+      // direnç hissi: ne kadar kuvvet, ne kadar kayma
+      var spd = Math.abs(V.dot(b.v, g.a));
+      var f01 = Math.min(1, V.len(F) / FMAX);
+      this.feel = { f: (this.feel ? this.feel.f * 0.85 : 0) + f01 * 0.15, slide: (this.feel ? this.feel.slide * 0.85 : 0) + Math.min(1, spd / 0.8) * 0.15, grip: canGrip, out: out, pulling: fAx < 0 };
       // tamamen dışarı çıktı mı?
-      var u = V.dot(V.sub(b.p, [0, b.p[1], 0]), this.grabInfo.a);
       if (Math.abs(u) > 1.42) this.beginCarry();
     } else if (this.state === 'push' && this.finger) {
       this.finger.pos = this.anchorWorld();
+      if (this.feel) { this.feel.f *= 0.9; this.feel.slide *= 0.9; }
     }
     if (this.state === 'carry') this.updateCarry(dt, t);
+    // bırakırken el bloğu bir an tutar: oturana kadar sönüm
+    if (this.state === 'settle' && this.placedIdx >= 0 && performance.now() < this.holdUntil) {
+      var pb = this.blocks[this.placedIdx];
+      pb.v = V.mul(pb.v, 0.6); pb.w = V.mul(pb.w, 0.6);
+    }
+    var t0 = (typeof performance !== 'undefined' && performance.now) ? Date.now() : 0;
     w.step(Math.min(dt / 1000, 1 / 40));
+    // yavaş cihazda kaliteyi biraz düşür (alt adım), hızlıda geri al
+    if (!w.asleep && t0) {
+      var ms = Date.now() - t0;
+      this.stepMs = this.stepMs == null ? ms : this.stepMs * 0.92 + ms * 0.08;
+      if (this.stepMs > 13 && w.sub > 5) { w.sub--; this.stepMs = 9; }
+      else if (this.stepMs < 6 && w.sub < 8) { w.sub++; this.stepMs = 8; }
+    }
     // çöküş denetimi
+    if (this.state === 'push' && this.sel >= 0 && this.rest[this.sel] && this.blocks[this.sel].p[1] < this.rest[this.sel].y - 0.22 && !this.collapsed()) {
+      // elindeki blok kuleden kayıp düştü ama kule ayakta: bloğu al, üste koy
+      this.beginCarry();
+      if (this.opts.onSlip) this.opts.onSlip();
+    }
     if (this.state === 'push' || this.state === 'carry' || this.state === 'settle' || this.state === 'shake') {
-      if (this.collapsed()) {
-        this.state = 'fallen'; this.fallT = t; this.finger = null;
-        if (this.opts.onFall) this.opts.onFall();
+      var fallen = this.fallenList();
+      if (fallen.length) {
+        if (this.state === 'settle' && fallen.length === 1 && fallen[0] === this.placedIdx && this.retries < 5) {
+          // yalnızca koyduğun blok düştü: tekrar koyma hakkı
+          this.retries++;
+          this.sel = this.placedIdx;
+          this.rest[this.sel] = this.carryRest || this.rest[this.sel];
+          this.beginCarry(true);
+          if (this.opts.onRetry) this.opts.onRetry(this.retries);
+        } else {
+          this.state = 'fallen'; this.fallT = t; this.finger = null;
+          if (this.opts.onFall) this.opts.onFall();
+        }
       }
     }
     if (this.state === 'settle' && (t - this.settleT > 900 && (w.asleep || t - this.settleT > 3200))) {
@@ -164,7 +233,12 @@
       var info = this.levelInfo();
       if (this.opts.onPlaced) this.opts.onPlaced({ snap: this.snapshot(), level: this.pickedLevel, mid: this.pickedMid, levels: info.top + 1 });
     }
-    if (this.state === 'shake' && t - this.shakeT > 2600) { this.state = this.shakePrev || 'pick'; this.recordRest(); if (this.opts.onShakeDone) this.opts.onShakeDone(); }
+    if (this.state === 'shake' && t - this.shakeT > 2600) {
+      // yumruk kartı: kule ayakta kaldıysa sıra geçer (oynayan çekmez)
+      this.state = this.punching ? 'wait' : (this.shakePrev || 'pick');
+      this.recordRest();
+      if (this.opts.onShakeDone) this.opts.onShakeDone(!!this.punching);
+    }
     if (this.state === 'fallen' && t - this.fallT > 1700) {
       this.state = 'done';
       if (this.opts.onCollapse) this.opts.onCollapse({ snap: this.snapshot(), punch: !!this.punching });
@@ -177,22 +251,43 @@
       }
     }
   };
-  KuleSim.prototype.collapsed = function () {
-    var self = this;
-    return this.blocks.some(function (b, i) {
-      if (i === self.sel && (self.state === 'push' || self.state === 'carry')) return false;
-      var rs = self.rest[i]; if (!rs) return false;
-      if (b.p[1] < rs.y - 0.22) return true;
-      if (Math.abs(b.R[1][1]) < 0.8) return true;
-      return false;
+  KuleSim.prototype.fallenList = function () {
+    var self = this, out = [];
+    this.blocks.forEach(function (b, i) {
+      if (i === self.sel && (self.state === 'push' || self.state === 'carry')) return;
+      var rs = self.rest[i]; if (!rs) return;
+      if (b.p[1] < rs.y - 0.22 || Math.abs(b.R[1][1]) < 0.8) out.push(i);
     });
+    return out;
+  };
+  KuleSim.prototype.collapsed = function () { return this.fallenList().length > 0; };
+  // Oynanan katın epey altındaki bloklar gerçekte kıpırdamaz: onları dondur (yığın kısalır → sağlam ve hızlı).
+  // Çöküşte, sarsıntıda ya da izlemede hepsi serbest.
+  KuleSim.prototype.updateFreeze = function () {
+    var st = this.state, lim = -1;
+    if (st === 'push' || st === 'carry') { var lv = this.rest && this.rest[this.sel] ? Math.round((this.rest[this.sel].y - BH) / LVH) : -1; lim = lv - 2; }
+    else if (st === 'settle') { var l2 = this.carryRest ? Math.round((this.carryRest.y - BH) / LVH) : -1; lim = l2 - 2; }
+    if (this.freezeLim === lim) return;
+    this.freezeLim = lim;
+    var self = this;
+    this.blocks.forEach(function (b, i) {
+      var r = self.rest && self.rest[i], l = r ? Math.round((r.y - BH) / LVH) : 99;
+      var f = lim >= 0 && l <= lim && !b.ghost && i !== self.sel;
+      if (f && !b.frozen) { b.v = [0, 0, 0]; b.w = [0, 0, 0]; }
+      b.frozen = f;
+    });
+    if (this.world) this.world.wake();
   };
 
   // ---------- taşıma ve koyma ----------
-  KuleSim.prototype.beginCarry = function () {
+  KuleSim.prototype.beginCarry = function (retry) {
     var b = this.blocks[this.sel];
-    this.pickedLevel = Math.round((this.rest[this.sel].y - BH) / LVH);
-    this.pickedMid = Math.abs(this.grabInfo && (Math.abs(this.grabInfo.a[0]) > 0.5 ? this.rest[this.sel].p[2] : this.rest[this.sel].p[0])) < 0.2;
+    if (!retry) {
+      this.pickedLevel = Math.round((this.rest[this.sel].y - BH) / LVH);
+      this.pickedMid = Math.abs(this.grabInfo && (Math.abs(this.grabInfo.a[0]) > 0.5 ? this.rest[this.sel].p[2] : this.rest[this.sel].p[0])) < 0.2;
+      this.carryRest = this.rest[this.sel];
+    }
+    this.feel = null;
     b.ghost = true; b.kin = true; b.v = [0, 0, 0]; b.w = [0, 0, 0];
     this.state = 'carry';
     var slots = this.slots();
@@ -230,14 +325,16 @@
     if (this.state !== 'carry' || !this.carry.slot) return false;
     var b = this.blocks[this.sel], s = this.carry.slot;
     var tr = this.tremor;
-    b.p = [s.p[0] + (Math.random() - 0.5) * tr * 2, s.p[1], s.p[2] + (Math.random() - 0.5) * tr * 2];
+    // el bloğu yavaşça bırakır: yuvanın hemen üstüne, hızsız; titreyen el biraz kaydırır
+    b.p = [s.p[0] + (Math.random() - 0.5) * tr * 2, s.p[1] - 0.024, s.p[2] + (Math.random() - 0.5) * tr * 2];
     b.q = s.q.slice(); b.update();
-    b.v = [0, -0.5, 0]; b.w = [0, 0, 0];
+    b.v = [0, -0.05, 0]; b.w = [0, 0, 0];
+    this.holdUntil = performance.now() + 380;
     b.ghost = false; b.kin = false;
     this.world.cache = {};
     this.world.wake();
     this.state = 'settle'; this.settleT = performance.now();
-    var keep = this.sel; this.sel = -1;
+    var keep = this.sel; this.sel = -1; this.placedIdx = keep;
     // yeni dinlenme konumu: konan blok kendi yuvası
     this.rest[keep] = { y: s.p[1] - 0.03, p: s.p.slice() };
     return true;
@@ -287,7 +384,7 @@
       var l = self.levelOf(b), mates = info.lv[l] || [];
       var odd = l % 2 === 1, off = odd ? b.p[0] : b.p[2];
       var sc = Math.random() * 1.5;
-      if (b.mu < 0.2 && Math.random() < 0.75) sc += 3;            // gevşek olanı "yoklayarak" bulur
+      if (b.loose && Math.random() < 0.75) sc += 3; else if (b.kind === 'mid' && Math.random() < 0.5) sc += 1.5;            // gevşek olanı "yoklayarak" bulur
       if (mates.length === 3 && Math.abs(off) < 0.2) sc += 1;      // tam katta orta blok güvenli
       if (mates.length === 2 && Math.abs(off) > 0.2) {
         var other = mates.filter(function (x) { return x !== i; })[0], ob = self.blocks[other];
@@ -336,6 +433,7 @@
   };
 
   KuleSim.dims = { BL: BL, BH: BH, BW: BW, LVH: LVH };
+  KuleSim.GRIP = GRIP;
   KH.KuleSim = KuleSim;
   if (typeof module !== 'undefined') module.exports = KuleSim;
 })(typeof window !== 'undefined' ? window : globalThis);

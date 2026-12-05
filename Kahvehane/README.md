@@ -55,10 +55,11 @@ Ana ekrandaki **🀄 101 Okey** sekmesiyle seçilir (botlu ya da online, 2–4 k
 ## 🧱 Kule (Jenga benzeri)
 - Masanın ortasında döner tabla üstünde ahşap kule; fizik gerçek zamanlı (kendi küçük kutu fizik motoru, `js/phys.js`).
 - Sıra sana gelince kule **tam ekran 3D pencerede** açılır: boşlukta sürükleyerek kulenin etrafında dönersin, sağ tık / Shift / iki parmakla kaydırır, tekerlek ya da sıkıştırmayla yakınlaşırsın (Esc: masaya dön, 🔍: geri aç). Sıra başkasındayken de 🔍 Yakından izle ile açılır.
-- Bir bloğa basar, basılı tutup blok boyunca sürükleyerek iter ya da çeker (parmak bloğun çok önüne geçmez, itiş yumuşak kalır); gevşek bloklar kayar, sıkı olanlar kuleyi sürükler. Çıkan blok en üstteki parlayan yuvaya konur; kule ayakta kalırsa kart kazanılır.
+- Bloğu ucundan iter; ucu öbür taraftan taşınca tutup çekebilir. Direnç göstergesi gevşek/sıkı olduğunu gösterir. Yalnızca koyduğun blok düşerse tekrar koyarsın.
+- Fizik: kare başına çarpışma + 8 alt adım, aşağıdan yukarı çözüm, oynanan katın altındaki bloklar dondurulur (sağlam ve hızlı). Kartlar yalnızca oynayana yarar ya da rakibi zorlar; gevşek bloklar kayar, sıkı olanlar kuleyi sürükler. Çıkan blok en üstteki parlayan yuvaya konur; kule ayakta kalırsa kart kazanılır.
 - Türler: **Klasik** (deviren kaybeder), **Eleme** (deviren elenir, kule yeniden kurulur), **Puanlı** (alt katlar daha çok puan, deviren −10, birkaç el).
 - Kule kartları Son Kart kartlarıyla aynı tasarımda (kâğıt zemin, renkli eğik oval, köşe işaretleri).
-- Kartlar: ☕ Çay Molası (pas), 🔄 Ters Köşe, 🫨 Parkinsonlu Eller, ➕ Bi' Tane Daha!, ⏭️ Sıranı Yedin, 👊 Masaya Yumruk, 💨 Fokur Fokur (nargile dumanı görüşü kısar), 🫳 Bir Elin Cebinde (sadece itebilir), ↩️ Aynen İade.
+- Kartlar: ☕ Çay Molası (pas), 🔄 Ters Köşe, 🫨 Parkinsonlu Eller, ➕ Bi' Tane Daha!, 👊 Masaya Yumruk (kule dayanırsa o el çekmezsin), 💨 Fokur Fokur (nargile dumanı görüşü kısar), 🫳 Bir Elin Cebinde (sadece itebilir), ↩️ Aynen İade.
 - Online'da sırası gelen oyuncunun tarayıcısı fiziği çalıştırır, diğerleri canlı izler; botları oda sahibi yönetir.
 
 ## Dosyalar

@@ -267,7 +267,7 @@
       var t = KU.TYPES[k];
       return '<label class="ktype' + (r.tur === k ? ' on' : '') + (editable ? '' : ' disabled') + '"><input type="radio" name="kt" data-rule="tur" value="' + k + '"' + (r.tur === k ? ' checked' : '') + dis + '><b>' + t.name + '</b><small>' + t.desc + '</small></label>';
     }).join('') + '</div>';
-    html += '<label class="toggle' + (editable ? '' : ' disabled') + '"><input type="checkbox" data-rule="kart"' + (r.kart ? ' checked' : '') + '><span class="sl"></span><span><b>Kahvehane kartları</b><small>Çay Molası, Parkinsonlu Eller, Bi\' Tane Daha!, Masaya Yumruk, Fokur Fokur, Bir Elin Cebinde, Aynen İade…</small></span></label>';
+    html += '<label class="toggle' + (editable ? '' : ' disabled') + '"><input type="checkbox" data-rule="kart"' + (r.kart ? ' checked' : '') + '><span class="sl"></span><span><b>Kahvehane kartları</b><small>Çay Molası, Ters Köşe, Parkinsonlu Eller, Bi\' Tane Daha!, Masaya Yumruk, Fokur Fokur, Bir Elin Cebinde, Aynen İade</small></span></label>';
     html += '<div class="row"><label class="select-label">Kule<select data-rule="kat"' + dis + '>' + [[12, '12 kat (hızlı)'], [15, '15 kat'], [18, '18 kat (klasik)']].map(function (o) { return '<option value="' + o[0] + '"' + (+r.kat === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
       '<label class="select-label">Tur süresi<select data-rule="turnSeconds"' + dis + '>' + [[0, 'Sınırsız'], [30, '30 sn'], [45, '45 sn'], [60, '60 sn']].map(function (o) { return '<option value="' + o[0] + '"' + (+r.turnSeconds === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
       (r.tur === 'puanli' ? '<label class="select-label">El<select data-rule="rounds"' + dis + '>' + [2, 3, 5].map(function (n) { return '<option value="' + n + '"' + (+r.rounds === n ? ' selected' : '') + '>' + n + ' el</option>'; }).join('') + '</select></label>' : '') + '</div>';
@@ -322,8 +322,8 @@
   function kuleHelpHtml() {
     return '<h2>Kule</h2><p>Kahvehane masasında ahşap bir kule. Sırası gelen <b>bir blok çeker ve en üste koyar</b>. Kuleyi deviren kaybeder.</p>' +
       '<div class="help-mech"><div><b>🔍 Yakın plan:</b> sıra sana gelince kule tam ekran açılır. Boşlukta sürükleyerek kulenin etrafında dönersin; sağ tık / Shift+sürükle / iki parmakla kaydırır, tekerlek ya da sıkıştırmayla yakınlaşırsın. Sağdaki düğmeler: döndür, eğ, yakınlaş, tepeye bak, ortala. Esc ile masaya dönersin, 🔍 ile geri açarsın.</div>' +
-      '<div><b>Blok çekmek:</b> bir bloğa bas, basılı tutup blok boyunca sürükle: iter ya da çekersin (ok işaretleri yönü gösterir). Bazı bloklar gevşektir, kolay kayar; sıkı olan kuleyi de sürükler. En üst iki kattan blok alınmaz.</div>' +
-      '<div><b>Üste koymak:</b> blok kuleden çıkınca elinde kalır; en üstteki parlayan yuvaya götürüp tıkla. Kule birkaç saniye ayakta kalırsa sıra geçer ve bir kart çekersin.</div>' +
+      '<div><b>Blok çekmek:</b> bir bloğun ucuna bas, basılı tutup blok boyunca sürükle: parmağın bloğu ucundan <b>iter</b>. Blok diğer taraftan çıkmaya başlar; ucu dışarı taşınca (✋ tutabilirsin) o ucundan tutup <b>çekebilirsin</b>. Yandaki gösterge direnci gösterir: yeşil = kayıyor (gevşek), kırmızı = sıkı. Sıkı bloğu zorlarsan kule kıpırdar; bırakıp başka blok yokla. Üst katlardaki bloklar daha kolay kayar. En üst iki kattan blok alınmaz.</div>' +
+      '<div><b>Üste koymak:</b> blok kuleden çıkınca elinde kalır; en üstteki parlayan yuvaya götürüp tıkla. Kule birkaç saniye ayakta kalırsa sıra geçer ve bir kart çekersin. <b>Yalnızca koyduğun blok düşerse</b> (kule ayaktaysa) eline geri gelir, tekrar koyarsın; elinden kayıp düşen blok da öyle.</div>' +
       '<div><b>Tablayı döndür:</b> boş yere basılı tutup sürükle, ⟲ ⟳ düğmeleri ya da ← → tuşları.</div>' +
       '<div><b>Türler:</b> ' + Object.keys(KU.TYPES).map(function (k) { return KU.TYPES[k].name + ' – ' + KU.TYPES[k].desc; }).join(' · ') + '</div></div>' +
       '<h3 style="margin-top:12px">Kahvehane kartları</h3><div class="help-mech">' + Object.keys(KU.CARDS).map(function (k) { var c = KU.CARDS[k]; return '<div><b>' + c.ico + ' ' + c.name + ':</b> ' + c.desc + '</div>'; }).join('') + '</div>' +
@@ -1419,7 +1419,18 @@
       onStream: function (m) { self.sendStream(m); },
       onGrab: function () { if (sim.turn && !sim.turn.bot) self.act({ type: 'grab', on: true }); },
       onCarry: function () { S.tile(); self.kuleHint(); },
-      onFall: function () { S.bad(); self.kuleHint(); }
+      onFall: function () { S.bad(); self.kuleHint(); },
+      onRetry: function (n) { S.bad(); if (sim.turn && !sim.turn.bot) { toast('Blok üstten düştü! Kule ayakta, tekrar koy. (' + n + ')'); self.kuleHint(); } },
+      onSlip: function () { S.tile(); if (sim.turn && !sim.turn.bot) toast('Blok kayıp düştü, kule ayakta: al, üste koy!'); },
+      onShakeDone: function (punched) {
+        if (!punched) return;
+        var t = sim.turn, snap = sim.snapshot();
+        sim.stopSim();
+        if (!t) return;
+        self._punchWait = Date.now(); self._punchTurn = self.view ? self.view.turn : -1;
+        if (t.bot) { if (self.botDispatch) self.botDispatch({ type: 'punchOk', pid: t.pid, snap: snap }); }
+        else self.act({ type: 'punchOk', snap: snap });
+      }
     });
     sc.sim = sim;
     sc.onPunch = function (e) { self.kulePunch(e); };
@@ -1480,7 +1491,7 @@
       if (stale && sim.state !== 'fallen') sim.stopSim();
     }
     // kendi turum: (yeniden) başlat
-    if (v.phase === 'play' && turnPid === this.me && !this.isYanci() && (sim.role !== 'sim' || sim.state === 'done') && !v.reflect) {
+    if (v.phase === 'play' && turnPid === this.me && !this.isYanci() && (sim.role !== 'sim' || sim.state === 'done') && !v.reflect && !(this._punchWait && Date.now() - this._punchWait < 4000 && v.turn === this._punchTurn)) {
       sim.startTurn({ pid: this.me, local: true, cur: v.cur });
       this.kDrag = null;
       K3.show('play');
@@ -1539,10 +1550,11 @@
     var h = '';
     if (!myTurn) h = K3.open ? 'Yakından izliyorsun: sürükleyerek kulenin etrafında dön, tekerlekle yakınlaş. Esc: masaya dön.' : 'Kuleyi izle. 🔍 Yakından izle ile 3D açabilir, ⟲ ⟳ ile tablayı döndürebilirsin. Kartlarını sıra sende oynarsın.';
     else if (sim.state === 'pick') h = (v.cur.tekel ? '🫳 Bir elin cebinde: sadece itebilirsin. ' : '') + (K3.open ? 'Gevşek bir blok bul: bloğa bas ve sürükleyerek it ya da çek. Boşlukta sürükleyerek kulenin etrafında dön.' : 'Kuleye eğil (🔍) ya da buradan bloğa tıklayıp sürükle. Sıkı blok kuleyi de sürükler! (En üst iki kattan alınmaz.)');
-    else if (sim.state === 'push') h = 'Sürükle: blok ekseni boyunca it/çek. Bıraktığında parmağını çekersin; tekrar tıklayıp devam edebilirsin.';
+    else if (sim.state === 'push') h = sim.feel && sim.feel.grip ? 'Uç dışarıda: artık tutup çekebilirsin. Yavaş git, kule sallanmasın.' : 'Ucundan yavaşça it. Gösterge kırmızıysa blok sıkı: zorlama, başka blok dene. Çekmek için ucun biraz dışarı çıkması lazım.';
     else if (sim.state === 'carry') h = 'Blok elinde! Kulenin tepesindeki parlayan yuvanın üstüne getir ve tıkla.';
     else if (sim.state === 'settle') h = 'Kule duruluyor… nefesini tut.';
-    else if (sim.state === 'shake') h = '👊 Masa sallandı!';
+    else if (sim.state === 'shake') h = '👊 Masa sallandı! Kule dayanırsa bu el çekmezsin.';
+    else if (sim.state === 'wait') h = 'Kule dayandı!';
     else if (sim.state === 'fallen') h = 'Eyvah!';
     this.hint(h, false);
   };
@@ -2057,7 +2069,7 @@
     if (m.t === 'act' && lobby.started && lobby.host) {
       var a = Object.assign({}, m.a, { pid: mem.pid });
       delete a.sys; delete a.yanci; delete a.now;
-      var ALLOWED = lobby.host.kind === 'kule' ? ['play', 'reflect', 'accept', 'grab', 'placed', 'collapse'] : lobby.host.kind === 'okey' ? ['draw', 'open', 'meld', 'add', 'discard', 'show', 'smoke', 'steal', 'guard', 'fan', 'peek', 'tea', 'footStart', 'footBack', 'accuse', 'flip'] : ['play', 'draw', 'pass', 'accept', 'bluff', 'challenge', 'knock', 'catch'];
+      var ALLOWED = lobby.host.kind === 'kule' ? ['play', 'reflect', 'accept', 'grab', 'placed', 'collapse', 'punchOk'] : lobby.host.kind === 'okey' ? ['draw', 'open', 'meld', 'add', 'discard', 'show', 'smoke', 'steal', 'guard', 'fan', 'peek', 'tea', 'footStart', 'footBack', 'accuse', 'flip'] : ['play', 'draw', 'pass', 'accept', 'bluff', 'challenge', 'knock', 'catch'];
       if (ALLOWED.indexOf(a.type) < 0) return;
       var r = lobby.host.dispatch(a);
       if (!r.ok) net.send(conn, { t: 'err', msg: r.error });

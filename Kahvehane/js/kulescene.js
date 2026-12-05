@@ -164,6 +164,7 @@
     ctx.save(); ctx.globalAlpha = 0.6;
     A.drawHand(ctx, av, pt.x, pt.y, Math.atan2(-Math.cos(0.35), -Math.sin(0.35)) - Math.PI / 2, k, { open: open });
     ctx.restore();
+    if (st === 'push' && sim.role === 'sim' && !sim.bot && sim.feel && KH.Kule3D) KH.Kule3D.gauge(ctx, pt.x + 26, pt.y - 28, sim.feel);
   };
   // "Fokur Fokur" kartı: kulenin çevresi duman
   KuleScene.prototype.smokeAround = function (ctx, t) {
@@ -277,6 +278,7 @@
       case 'timeout': this.say(e.pid, 'Süre doldu!', 1500, 'bad'); S.bad(); return sleep(300);
       case 'skipped': this.say(e.pid, 'Sıram yandı!', 1500, 'bad'); return sleep(250);
       case 'pass': this.say(e.pid, '☕ Çay molası, bu el pas!', 1700); this.fx(e.pid, 'sip'); return sleep(300);
+      case 'punchPass': this.say(e.pid, 'Kule dayandı, bu el bende yok!', 1700, 'good'); return sleep(250);
       case 'dir': S.card(); return sleep(150);
       default: return sleep(0);
     }
@@ -288,7 +290,6 @@
     ters: { c: 'b', sym: 'rev' },
     titrek: { c: 'r', emoji: '🫨' },
     bidaha: { c: 'y', sym: '+1' },
-    sira: { c: 'y', sym: 'skip' },
     yumruk: { c: 'r', emoji: '👊' },
     duman: { c: 'b', emoji: '💨' },
     tekel: { c: 'g', emoji: '🫳' },

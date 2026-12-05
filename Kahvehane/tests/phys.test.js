@@ -2,7 +2,7 @@ const P = require('../js/phys.js');
 const assert = require('assert');
 function rng(seed) { return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }; }
 function build(levels, r) {
-  const w = new P.World({ g: -100, iter: 14, sub: 4 });
+  const w = new P.World({ g: -100 });
   w.add({ id: 'table', he: [8, 0.5, 8], p: [0, -0.5, 0], static: true, mu: 0.6 });
   const blocks = [];
   for (let k = 0; k < levels; k++) {

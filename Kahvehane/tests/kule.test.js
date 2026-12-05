@@ -15,7 +15,7 @@ assert.notStrictEqual(s.turn, t0, 'sıra geçmeli'); assert.strictEqual(s.player
 r = A(s, { type: 'placed', pid: s.players[t0].id }); assert.ok(!r.ok, 'sırası olmayan oynayamaz');
 // kartlar
 const cur = () => s.players[s.turn];
-cur().hand = [{ id: 901, k: 'bidaha' }, { id: 902, k: 'titrek' }, { id: 903, k: 'ters' }, { id: 904, k: 'sira' }, { id: 905, k: 'cay' }];
+cur().hand = [{ id: 901, k: 'bidaha' }, { id: 902, k: 'titrek' }, { id: 903, k: 'ters' }, { id: 905, k: 'cay' }];
 const me = s.turn, tgt = K.nextIdx(s, me);
 s.players[tgt].hand = s.players[tgt].hand.filter(c => c.k !== 'iade');
 r = A(s, { type: 'play', pid: cur().id, card: 901, target: s.players[tgt].id }); assert.ok(r.ok, r.error);
@@ -55,6 +55,15 @@ assert.strictEqual(s.phase, 'roundOver');
 A(s, { type: 'next', sys: true }); assert.strictEqual(s.round, 2);
 A(s, { type: 'collapse', pid: s.players[s.turn].id });
 assert.strictEqual(s.phase, 'over'); assert.ok(s.results.final && s.results.winner);
+// masaya yumruk: kule dayanırsa oynayan çekmeden geçer
+s = mk(2, {}, 4); A(s, { type: 'start', sys: true });
+const yp = s.players[s.turn]; yp.hand = [{ id: 990, k: 'yumruk' }];
+r = A(s, { type: 'play', pid: yp.id, card: 990 }); assert.ok(r.ok && r.events.some(e => e.t === 'punch'));
+r = A(s, { type: 'play', pid: yp.id, card: 990 }); assert.ok(!r.ok);
+const ty = s.turn;
+r = A(s, { type: 'punchOk', pid: yp.id }); assert.ok(r.ok, r.error); assert.notStrictEqual(s.turn, ty, 'yumruk sonrası sıra geçer');
+r = A(s, { type: 'punchOk', pid: s.players[s.turn].id }); assert.ok(!r.ok, 'yumruksuz punchOk olmaz');
+assert.ok(!K.CARDS.sira, 'Sıranı Yedin çıkarıldı');
 // zaman aşımı
 s = mk(2, {}, 3); A(s, { type: 'start', sys: true }); const tt = s.turn;
 A(s, { type: 'timeout', sys: true }); assert.notStrictEqual(s.turn, tt);

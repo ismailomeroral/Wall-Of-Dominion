@@ -56,11 +56,11 @@
   }
   Body.prototype.update = function () { this.R = qmat(this.q); };
   Body.prototype.invIw = function (v) {      // dünya ters eylemsizlik * v
-    if (!this.invM || this.kin) return [0, 0, 0];
+    if (!this.invM || this.kin || this.frozen) return [0, 0, 0];
     var l = toLocal(this.R, v);
     return toWorld(this.R, [l[0] * this.invIl[0], l[1] * this.invIl[1], l[2] * this.invIl[2]]);
   };
-  Body.prototype.im = function () { return this.kin ? 0 : this.invM; };
+  Body.prototype.im = function () { return this.kin || this.frozen ? 0 : this.invM; };
   Body.prototype.velAt = function (r) { return add(this.v, cross(this.w, r)); };
   Body.prototype.applyImpulse = function (J, r) {
     if (!this.invM || this.kin) return;
@@ -82,7 +82,7 @@
   };
 
   // ---------- kutu-kutu çarpışma ----------
-  var REL = 0.95, ABS = 0.01;
+  var REL = 0.95, ABS = 0.01, SPEC = 0.04;   // SPEC: bu kadar açıklığa kadar temas önceden (spekülatif) eklenir
   function collide(A, B, out) {
     var d = sub(B.p, A.p);
     var a = A.R, b = B.R, ha = A.he, hb = B.he;
@@ -93,15 +93,15 @@
       return Math.abs(dot(d, L)) - (ra + rb);
     }
     var aMax = -Infinity, aI = -1, bMax = -Infinity, bI = -1, i, j, s;
-    for (i = 0; i < 3; i++) { s = proj(a[i]); if (s > 0) return 0; if (s > aMax) { aMax = s; aI = i; } }
-    for (i = 0; i < 3; i++) { s = proj(b[i]); if (s > 0) return 0; if (s > bMax) { bMax = s; bI = i; } }
+    for (i = 0; i < 3; i++) { s = proj(a[i]); if (s > SPEC) return 0; if (s > aMax) { aMax = s; aI = i; } }
+    for (i = 0; i < 3; i++) { s = proj(b[i]); if (s > SPEC) return 0; if (s > bMax) { bMax = s; bI = i; } }
     var eMax = -Infinity, eI = -1, eJ = -1, eN = null;
     for (i = 0; i < 3; i++) for (j = 0; j < 3; j++) {
       var L = cross(a[i], b[j]), l = len(L);
       if (l < 1e-5) continue;
       L = mul(L, 1 / l);
       s = proj(L);
-      if (s > 0) return 0;
+      if (s > SPEC) return 0;
       if (s > eMax) { eMax = s; eI = i; eJ = j; eN = L; }
     }
     // yüz eksenlerini tercih et
@@ -148,16 +148,26 @@
     poly = clip(poly, mul(R[a1], -1), -dot(R[a1], Rb.p) + h[a1]);
     poly = clip(poly, R[a2], dot(R[a2], Rb.p) + h[a2]);
     poly = clip(poly, mul(R[a2], -1), -dot(R[a2], Rb.p) + h[a2]);
-    var cnt = 0, off = dot(n, fc);
+    var off = dot(n, fc), cand = [];
     for (k = 0; k < poly.length; k++) {
       var dep = dot(n, poly[k]) - off;
-      if (dep <= 0.004) {
-        var pt = sub(poly[k], mul(n, dep * 0.5));
-        out.push({ A: Rb, B: Ib, n: n, p: pt, pen: -dep, key: (flipped ? 'b' : 'a') + i + (sgn > 0 ? '+' : '-') + k });
-        cnt++;
-      }
+      if (dep <= SPEC) cand.push({ q: poly[k], dep: dep, k: k });
     }
-    return cnt;
+    // en çok 4 nokta: yüz eksenlerinde en uçtakiler (destek alanı korunur, çözücü hafifler)
+    if (cand.length > 4) {
+      var pick = [], ax2 = [R[a1], R[a2]];
+      [[0, 1], [0, -1], [1, 1], [1, -1]].forEach(function (d) {
+        var best2 = null, bv = -Infinity;
+        cand.forEach(function (c) { var v = dot(ax2[d[0]], c.q) * d[1]; if (v > bv && pick.indexOf(c) < 0) { bv = v; best2 = c; } });
+        if (best2) pick.push(best2);
+      });
+      cand = pick;
+    }
+    cand.forEach(function (c) {
+      var pt = sub(c.q, mul(n, c.dep * 0.5));
+      out.push({ A: Rb, B: Ib, n: n, p: pt, pen: -c.dep, key: (flipped ? 'b' : 'a') + i + (sgn > 0 ? '+' : '-') + c.k });
+    });
+    return cand.length;
   }
   function clip(poly, nrm, off) {
     var res = [];
@@ -175,9 +185,13 @@
     o = o || {};
     this.g = o.g != null ? o.g : -100;
     this.bodies = [];
-    this.iter = o.iter || 16;
-    this.sub = o.sub || 2;
-    this.beta = 0.2; this.slop = 0.004;
+    this.iter = o.iter || 4;
+    this.sub = o.sub || 8;
+    this.beta = o.beta || 0.35; this.slop = 0.003; this.posIter = o.posIter || 6;
+    this.linDamp = 0.08; this.angDamp = 0.7;                     // genel sönüm (1/sn)
+    this.jitV = 0.0016; this.jitW = 0.004; this.jitDamp = 0.8;   // kıpırtı eşiği ve bastırma
+    this.muFn = null;                                            // temas sürtünmesi (A, B) -> mu
+    this.capFn = null;                                           // temas başına sürtünme kuvveti üst sınırı (A, B) -> N (0: yok)
     this.cache = {};                 // sıcak başlatma: çift -> nokta listesi
     this.asleep = false; this.calm = 0;
     this.time = 0;
@@ -190,141 +204,168 @@
     this.wake();
   };
 
+  // Adım: çarpışma kare başına bir kez bulunur; alt adımlarda temasların ayrılması gövdelerin hareketinden
+  // güncellenir (yerel tutunma noktaları). Her alt adımda sıcak başlatma + hız çözümü + konum düzeltmesi.
   World.prototype.step = function (dt) {
     if (this.asleep) return;
-    var h = dt / this.sub;
-    for (var s = 0; s < this.sub; s++) this.substep(h);
-    this.bodies.forEach(function (b) { b.f = v3(); b.t = v3(); });
-    // toplu uyku: her şey sakinse durdur
-    var calm = true;
-    for (var i = 0; i < this.bodies.length; i++) {
-      var b = this.bodies[i]; if (b.static || b.kin || b.ghost) continue;
-      if (dot(b.v, b.v) > 0.0025 || dot(b.w, b.w) > 0.0025) { calm = false; break; }
-    }
-    this.calm = calm ? this.calm + dt : 0;
-    if (this.calm > 0.7) { this.asleep = true; this.bodies.forEach(function (b) { b.v = v3(); b.w = v3(); }); }
-    this.time += dt;
-  };
-
-  World.prototype.substep = function (dt) {
-    var bodies = this.bodies, g = this.g, i, j, k;
-    // dış kuvvetler
-    for (i = 0; i < bodies.length; i++) {
-      var b = bodies[i];
-      b.update();
-      if (b.static || b.kin) continue;
-      b.v[1] += g * dt;
-      b.v = add(b.v, mul(b.f, b.invM * dt));
-      b.w = add(b.w, b.invIw(mul(b.t, dt)));
-    }
-    // temaslar
-    var contacts = [], boxes = bodies.map(function (b) { return b.aabb(); });
-    for (i = 0; i < bodies.length; i++) for (j = i + 1; j < bodies.length; j++) {
+    var bodies = this.bodies, nb = bodies.length, i, j, k;
+    for (i = 0; i < nb; i++) { bodies[i].update(); bodies[i].idx = i; }
+    // ---- temaslar (kare başına bir kez) ----
+    var contacts = [], boxes = bodies.map(function (b) { return b.aabb(); }), M = 0.05;
+    for (i = 0; i < nb; i++) for (j = i + 1; j < nb; j++) {
       var A = bodies[i], B = bodies[j];
-      if ((A.static || A.kin) && (B.static || B.kin)) continue;
+      if ((A.static || A.kin || A.frozen) && (B.static || B.kin || B.frozen)) continue;
       if (A.ghost || B.ghost) continue;
       var a = boxes[i], c = boxes[j];
-      if (a.max[0] < c.min[0] || a.min[0] > c.max[0] || a.max[1] < c.min[1] || a.min[1] > c.max[1] || a.max[2] < c.min[2] || a.min[2] > c.max[2]) continue;
+      if (a.max[0] < c.min[0] - M || a.min[0] > c.max[0] + M || a.max[1] < c.min[1] - M || a.min[1] > c.max[1] + M || a.max[2] < c.min[2] - M || a.min[2] > c.max[2] + M) continue;
       collide(A, B, contacts);
     }
-    var newCache = {}, cache = this.cache, beta = this.beta, slop = this.slop;
-    // gövde hızlarını düz dizilerde tut (hız için)
-    var nb = bodies.length;
-    var V = new Float64Array(nb * 6), IM = new Float64Array(nb), II = [];
-    for (i = 0; i < nb; i++) {
-      var bd = bodies[i];
-      V[i * 6] = bd.v[0]; V[i * 6 + 1] = bd.v[1]; V[i * 6 + 2] = bd.v[2]; V[i * 6 + 3] = bd.w[0]; V[i * 6 + 4] = bd.w[1]; V[i * 6 + 5] = bd.w[2];
-      IM[i] = bd.im();
-      II.push(bd);
-    }
-    var C = contacts.length, D = new Float64Array(C * 40);
-    // D düzeni: 0 a,1 b, 2-4 n, 5-7 t1, 8-10 t2, 11-13 ra, 14-16 rb, 17 mn,18 m1,19 m2, 20 mu, 21 bias, 22 jn,23 j1,24 j2,
-    // 25-27 Ia*(ra×n), 28-30 Ib*(rb×n) ... (açısal etkiler aşağıda dir başına hesaplanır)
-    var ANG = [];   // her temas için 6 vektör: Ia(ra×n), Ib(rb×n), Ia(ra×t1), Ib(rb×t1), Ia(ra×t2), Ib(rb×t2) + ra×dir, rb×dir
+    // aşağıdan yukarı çöz: yığın yükü katman katman iletilir (geri konan blokların sırası karışmasın)
+    contacts.sort(function (x, y) { return x.p[1] - y.p[1]; });
+    var cache = this.cache, newCache = {}, muFn = this.muFn, capFn = this.capFn;
+    var C = contacts.length, ST = 72, D = new Float64Array(C * ST);
+    // gövde başlangıç durumu (temas ayrılması için)
+    var P0 = new Float64Array(nb * 3), IM = new Float64Array(nb);
+    for (i = 0; i < nb; i++) { var bi = bodies[i]; P0[i * 3] = bi.p[0]; P0[i * 3 + 1] = bi.p[1]; P0[i * 3 + 2] = bi.p[2]; IM[i] = bi.im(); }
+    // D: 0 a,1 b, 2-10 n,t1,t2, 11-13 m, 14 mu, 15 pen0, 17-19 j, 20 jp, 21 cap, 22-24 la(yerel), 25-27 lb(yerel), 28-30 ra0, 31-33 rb0,
+    //    36.. her yön 12 sayı: ra×d, rb×d, Ia(ra×d), Ib(rb×d)
     for (k = 0; k < C; k++) {
-      var ct = contacts[k], A = ct.A, B = ct.B, n = ct.n;
-      var ra = sub(ct.p, A.p), rb = sub(ct.p, B.p);
+      var ct = contacts[k], A2 = ct.A, B2 = ct.B, n = ct.n, o = k * ST;
+      var ra = sub(ct.p, A2.p), rb = sub(ct.p, B2.p);
       var t1 = Math.abs(n[0]) > 0.6 ? norm(cross(n, [0, 1, 0])) : norm(cross(n, [1, 0, 0]));
-      var t2 = cross(n, t1);
-      var dirs = [n, t1, t2], ang = [], m3 = [];
+      var t2 = cross(n, t1), dirs = [n, t1, t2];
+      D[o] = A2.idx; D[o + 1] = B2.idx;
       for (var di = 0; di < 3; di++) {
-        var dr = dirs[di], rac = cross(ra, dr), rbc = cross(rb, dr);
-        var ia = A.invIw(rac), ib = B.invIw(rbc);
-        var x = A.im() + B.im() + dot(rac, ia) + dot(rbc, ib);
-        m3.push(x > 0 ? 1 / x : 0);
-        ang.push(rac, rbc, ia, ib);
+        var dr = dirs[di], rac = cross(ra, dr), rbc = cross(rb, dr), ia = A2.invIw(rac), ib = B2.invIw(rbc);
+        D[o + 2 + di * 3] = dr[0]; D[o + 3 + di * 3] = dr[1]; D[o + 4 + di * 3] = dr[2];
+        var x = A2.im() + B2.im() + dot(rac, ia) + dot(rbc, ib);
+        D[o + 11 + di] = x > 0 ? 1 / x : 0;
+        var q0 = o + 36 + di * 12;
+        D[q0] = rac[0]; D[q0 + 1] = rac[1]; D[q0 + 2] = rac[2]; D[q0 + 3] = rbc[0]; D[q0 + 4] = rbc[1]; D[q0 + 5] = rbc[2];
+        D[q0 + 6] = ia[0]; D[q0 + 7] = ia[1]; D[q0 + 8] = ia[2]; D[q0 + 9] = ib[0]; D[q0 + 10] = ib[1]; D[q0 + 11] = ib[2];
       }
-      ANG.push(ang);
-      var o = k * 40;
-      D[o] = A.idx; D[o + 1] = B.idx;
-      D[o + 2] = n[0]; D[o + 3] = n[1]; D[o + 4] = n[2];
-      D[o + 5] = t1[0]; D[o + 6] = t1[1]; D[o + 7] = t1[2];
-      D[o + 8] = t2[0]; D[o + 9] = t2[1]; D[o + 10] = t2[2];
-      D[o + 17] = m3[0]; D[o + 18] = m3[1]; D[o + 19] = m3[2];
-      D[o + 20] = Math.min(A.mu, B.mu);
-      D[o + 21] = ct.pen < 0 ? ct.pen / dt : beta / dt * Math.max(0, ct.pen - slop);   // boşluk varsa kapanana kadar serbest
-      var jn = 0, j1 = 0, j2 = 0;
-      var key = A.idx + ':' + B.idx, old = cache[key];
+      D[o + 14] = muFn ? muFn(A2, B2) : Math.min(A2.mu, B2.mu);
+      D[o + 15] = ct.pen;
+      var cap = capFn ? capFn(A2, B2) : 0;
+      D[o + 21] = cap > 0 ? cap : Infinity;
+      var la = toLocal(A2.R, ra), lb = toLocal(B2.R, rb);
+      D[o + 22] = la[0]; D[o + 23] = la[1]; D[o + 24] = la[2]; D[o + 25] = lb[0]; D[o + 26] = lb[1]; D[o + 27] = lb[2];
+      D[o + 28] = ra[0]; D[o + 29] = ra[1]; D[o + 30] = ra[2]; D[o + 31] = rb[0]; D[o + 32] = rb[1]; D[o + 33] = rb[2];
+      // sıcak başlatma: önceki karenin (alt adım başına) impulsları
+      var jn = 0, j1 = 0, j2 = 0, key = A2.idx + ':' + B2.idx, old = cache[key];
       if (old) for (var q = 0; q < old.length; q++) {
         var oc = old[q], dx = ct.p[0] - oc.p[0], dy = ct.p[1] - oc.p[1], dz = ct.p[2] - oc.p[2];
         if (dx * dx + dy * dy + dz * dz < 0.0009 && dot(oc.n, n) > 0.95) { jn = oc.jn; j1 = oc.j1; j2 = oc.j2; break; }
       }
-      D[o + 22] = jn; D[o + 23] = j1; D[o + 24] = j2;
-      ct.k = k;
+      D[o + 17] = jn; D[o + 18] = j1; D[o + 19] = j2;
       (newCache[key] = newCache[key] || []).push(ct);
-      // sıcak başlatma uygula
-      applyImp(o, jn, 0); applyImp(o, j1, 1); applyImp(o, j2, 2);
     }
-    function applyImp(o, j, di) {
+    var V = new Float64Array(nb * 6), PV = new Float64Array(nb * 6);
+    function applyImp(VV, o, j, di) {
       if (!j) return;
       var a = D[o], b = D[o + 1], dx = D[o + 2 + di * 3], dy = D[o + 3 + di * 3], dz = D[o + 4 + di * 3];
-      var ang = ANG[(o / 40) | 0], ia = ang[di * 4 + 2], ib = ang[di * 4 + 3];
-      var ma = IM[a], mb = IM[b], ai = a * 6, bi = b * 6;
-      V[ai] -= dx * j * ma; V[ai + 1] -= dy * j * ma; V[ai + 2] -= dz * j * ma;
-      V[ai + 3] -= ia[0] * j; V[ai + 4] -= ia[1] * j; V[ai + 5] -= ia[2] * j;
-      V[bi] += dx * j * mb; V[bi + 1] += dy * j * mb; V[bi + 2] += dz * j * mb;
-      V[bi + 3] += ib[0] * j; V[bi + 4] += ib[1] * j; V[bi + 5] += ib[2] * j;
+      var q0 = o + 36 + di * 12, ma = IM[a] * j, mb = IM[b] * j, ai = a * 6, bi = b * 6;
+      VV[ai] -= dx * ma; VV[ai + 1] -= dy * ma; VV[ai + 2] -= dz * ma;
+      VV[ai + 3] -= D[q0 + 6] * j; VV[ai + 4] -= D[q0 + 7] * j; VV[ai + 5] -= D[q0 + 8] * j;
+      VV[bi] += dx * mb; VV[bi + 1] += dy * mb; VV[bi + 2] += dz * mb;
+      VV[bi + 3] += D[q0 + 9] * j; VV[bi + 4] += D[q0 + 10] * j; VV[bi + 5] += D[q0 + 11] * j;
     }
-    function relVel(o, di) {
-      var a = D[o] * 6, b = D[o + 1] * 6, ang = ANG[(o / 40) | 0], rac = ang[di * 4], rbc = ang[di * 4 + 1];
+    function relVel(VV, o, di) {
+      var a = D[o] * 6, b = D[o + 1] * 6, q0 = o + 36 + di * 12;
       var dx = D[o + 2 + di * 3], dy = D[o + 3 + di * 3], dz = D[o + 4 + di * 3];
-      // (vb + wb×rb - va - wa×ra)·d = vb·d + wb·(rb×d) - va·d - wa·(ra×d)
-      return V[b] * dx + V[b + 1] * dy + V[b + 2] * dz + V[b + 3] * rbc[0] + V[b + 4] * rbc[1] + V[b + 5] * rbc[2]
-        - V[a] * dx - V[a + 1] * dy - V[a + 2] * dz - V[a + 3] * rac[0] - V[a + 4] * rac[1] - V[a + 5] * rac[2];
+      return VV[b] * dx + VV[b + 1] * dy + VV[b + 2] * dz + VV[b + 3] * D[q0 + 3] + VV[b + 4] * D[q0 + 4] + VV[b + 5] * D[q0 + 5]
+        - VV[a] * dx - VV[a + 1] * dy - VV[a + 2] * dz - VV[a + 3] * D[q0] - VV[a + 4] * D[q0 + 1] - VV[a + 5] * D[q0 + 2];
     }
-    for (var it = 0; it < this.iter; it++) {
+    var h = dt / this.sub, g = this.g, slop = this.slop, beta = this.beta;
+    var lin = Math.max(0, 1 - this.linDamp * h), angd = Math.max(0, 1 - this.angDamp * h);
+    var PB = new Float64Array(C), VB = new Float64Array(C);
+    for (var s = 0; s < this.sub; s++) {
+      // hızlar + dış kuvvetler
+      for (i = 0; i < nb; i++) {
+        var bd = bodies[i], i6 = i * 6;
+        if (!bd.static && !bd.kin && !bd.frozen) {
+          bd.v[1] += g * h;
+          if (bd.f[0] || bd.f[1] || bd.f[2]) { bd.v = add(bd.v, mul(bd.f, bd.invM * h)); bd.w = add(bd.w, bd.invIw(mul(bd.t, h))); }
+        }
+        V[i6] = bd.v[0]; V[i6 + 1] = bd.v[1]; V[i6 + 2] = bd.v[2]; V[i6 + 3] = bd.w[0]; V[i6 + 4] = bd.w[1]; V[i6 + 5] = bd.w[2];
+        PV[i6] = 0; PV[i6 + 1] = 0; PV[i6 + 2] = 0; PV[i6 + 3] = 0; PV[i6 + 4] = 0; PV[i6 + 5] = 0;
+      }
+      // güncel ayrılma: tutunma noktalarının kareden beri yer değiştirmesi
       for (k = 0; k < C; k++) {
-        var o2 = k * 40, lim = D[o2 + 20] * D[o2 + 22];
-        var d1 = -relVel(o2, 1) * D[o2 + 18], old1 = D[o2 + 23], nj1 = Math.max(-lim, Math.min(lim, old1 + d1));
-        D[o2 + 23] = nj1; applyImp(o2, nj1 - old1, 1);
-        var d2 = -relVel(o2, 2) * D[o2 + 19], old2 = D[o2 + 24], nj2 = Math.max(-lim, Math.min(lim, old2 + d2));
-        D[o2 + 24] = nj2; applyImp(o2, nj2 - old2, 2);
-        var dn = (D[o2 + 21] - relVel(o2, 0)) * D[o2 + 17], oldn = D[o2 + 22], njn = Math.max(0, oldn + dn);
-        D[o2 + 22] = njn; applyImp(o2, njn - oldn, 0);
+        var o1 = k * ST, ia1 = D[o1], ib1 = D[o1 + 1], BA = bodies[ia1], BB = bodies[ib1];
+        var RA = BA.R, RB = BB.R, lx = D[o1 + 22], ly = D[o1 + 23], lz = D[o1 + 24], mx = D[o1 + 25], my = D[o1 + 26], mz = D[o1 + 27];
+        var dAx = BA.p[0] - P0[ia1 * 3] + RA[0][0] * lx + RA[1][0] * ly + RA[2][0] * lz - D[o1 + 28];
+        var dAy = BA.p[1] - P0[ia1 * 3 + 1] + RA[0][1] * lx + RA[1][1] * ly + RA[2][1] * lz - D[o1 + 29];
+        var dAz = BA.p[2] - P0[ia1 * 3 + 2] + RA[0][2] * lx + RA[1][2] * ly + RA[2][2] * lz - D[o1 + 30];
+        var dBx = BB.p[0] - P0[ib1 * 3] + RB[0][0] * mx + RB[1][0] * my + RB[2][0] * mz - D[o1 + 31];
+        var dBy = BB.p[1] - P0[ib1 * 3 + 1] + RB[0][1] * mx + RB[1][1] * my + RB[2][1] * mz - D[o1 + 32];
+        var dBz = BB.p[2] - P0[ib1 * 3 + 2] + RB[0][2] * mx + RB[1][2] * my + RB[2][2] * mz - D[o1 + 33];
+        // n A'dan B'ye: B'nin n yönünde uzaklaşması ayrılmayı artırır (pen azalır)
+        var pen = D[o1 + 15] - ((dBx - dAx) * D[o1 + 2] + (dBy - dAy) * D[o1 + 3] + (dBz - dAz) * D[o1 + 4]);
+        VB[k] = pen < 0 ? pen / h : 0;
+        PB[k] = pen > slop ? beta / h * (pen - slop) : 0;
+        D[o1 + 20] = 0;
+        // sıcak başlatma
+        applyImp(V, o1, D[o1 + 17], 0); applyImp(V, o1, D[o1 + 18], 1); applyImp(V, o1, D[o1 + 19], 2);
+      }
+      var it, o2;
+      for (it = 0; it < this.iter; it++) {
+        for (k = 0; k < C; k++) {
+          o2 = k * ST;
+          var dn = (VB[k] - relVel(V, o2, 0)) * D[o2 + 11], oldn = D[o2 + 17], njn = Math.max(0, oldn + dn);
+          D[o2 + 17] = njn; applyImp(V, o2, njn - oldn, 0);
+          var old1 = D[o2 + 18], old2 = D[o2 + 19];
+          if (njn === 0 && old1 === 0 && old2 === 0) continue;     // temas yok (açıklık): sürtünme de yok
+          var lim = Math.min(D[o2 + 14] * njn, D[o2 + 21] * h);
+          var n1 = old1 - relVel(V, o2, 1) * D[o2 + 12], n2 = old2 - relVel(V, o2, 2) * D[o2 + 13];
+          var tl = Math.sqrt(n1 * n1 + n2 * n2);
+          if (tl > lim) { var sc = lim / tl; n1 *= sc; n2 *= sc; }
+          D[o2 + 18] = n1; applyImp(V, o2, n1 - old1, 1);
+          D[o2 + 19] = n2; applyImp(V, o2, n2 - old2, 2);
+        }
+      }
+      for (it = 0; it < this.posIter; it++) {
+        for (k = 0; k < C; k++) {
+          if (!PB[k]) continue;
+          o2 = k * ST;
+          var dp = (PB[k] - relVel(PV, o2, 0)) * D[o2 + 11], oldp = D[o2 + 20], njp = Math.max(0, oldp + dp);
+          D[o2 + 20] = njp; applyImp(PV, o2, njp - oldp, 0);
+        }
+      }
+      // tümleşim
+      for (i = 0; i < nb; i++) {
+        var bb = bodies[i];
+        if (bb.static || bb.frozen) continue;
+        var j6 = i * 6;
+        if (!bb.kin) {
+          var vx = V[j6] * lin, vy = V[j6 + 1] * lin, vz = V[j6 + 2] * lin, wx = V[j6 + 3] * angd, wy = V[j6 + 4] * angd, wz = V[j6 + 5] * angd;
+          var v2 = vx * vx + vy * vy + vz * vz, w2 = wx * wx + wy * wy + wz * wz;
+          if (v2 < this.jitV && w2 < this.jitW) { var jd = this.jitDamp; vx *= jd; vy *= jd; vz *= jd; wx *= jd; wy *= jd; wz *= jd; }
+          bb.v = [vx, vy, vz]; bb.w = [wx, wy, wz];
+        }
+        var px = bb.v[0] + PV[j6], py = bb.v[1] + PV[j6 + 1], pz = bb.v[2] + PV[j6 + 2];
+        bb.p = [bb.p[0] + px * h, bb.p[1] + py * h, bb.p[2] + pz * h];
+        var ox = bb.w[0] + PV[j6 + 3], oy = bb.w[1] + PV[j6 + 4], oz = bb.w[2] + PV[j6 + 5];
+        if (ox || oy || oz) {
+          var dq = qmul([0, ox, oy, oz], bb.q);
+          bb.q = qnorm([bb.q[0] + dq[0] * 0.5 * h, bb.q[1] + dq[1] * 0.5 * h, bb.q[2] + dq[2] * 0.5 * h, bb.q[3] + dq[3] * 0.5 * h]);
+          bb.update();
+        }
       }
     }
-    for (k = 0; k < C; k++) { var cc = contacts[k], o3 = k * 40; cc.jn = D[o3 + 22]; cc.j1 = D[o3 + 23]; cc.j2 = D[o3 + 24]; }
-    for (i = 0; i < nb; i++) {
-      var b2 = bodies[i]; if (b2.static || b2.kin) continue;
-      b2.v = [V[i * 6], V[i * 6 + 1], V[i * 6 + 2]]; b2.w = [V[i * 6 + 3], V[i * 6 + 4], V[i * 6 + 5]];
-    }
+    for (k = 0; k < C; k++) { var cc = contacts[k], o3 = k * ST; cc.jn = D[o3 + 17]; cc.j1 = D[o3 + 18]; cc.j2 = D[o3 + 19]; }
     this.cache = newCache;
     this.contacts = contacts;
-    // tümleşim
-    for (i = 0; i < bodies.length; i++) {
-      var bb = bodies[i];
-      if (bb.static) continue;
-      if (!bb.kin) {
-        // hafif sönüm (sayısal titremeyi bastırır)
-        bb.v = mul(bb.v, 1 - 0.02 * dt * 60 / 60);
-        bb.w = mul(bb.w, 1 - 0.6 * dt);
-      }
-      bb.p = add(bb.p, mul(bb.v, dt));
-      var wq = [0, bb.w[0], bb.w[1], bb.w[2]];
-      var dq = qmul(wq, bb.q);
-      bb.q = qnorm([bb.q[0] + dq[0] * 0.5 * dt, bb.q[1] + dq[1] * 0.5 * dt, bb.q[2] + dq[2] * 0.5 * dt, bb.q[3] + dq[3] * 0.5 * dt]);
-      bb.update();
+    for (i = 0; i < nb; i++) { bodies[i].f = v3(); bodies[i].t = v3(); }
+    // toplu uyku: her şey sakinse durdur
+    var calm = true;
+    for (i = 0; i < nb; i++) {
+      var b3 = bodies[i]; if (b3.static || b3.kin || b3.ghost || b3.frozen) continue;
+      if (dot(b3.v, b3.v) > 0.0025 || dot(b3.w, b3.w) > 0.0025) { calm = false; break; }
     }
+    this.calm = calm ? this.calm + dt : 0;
+    if (this.calm > 0.7) { this.asleep = true; bodies.forEach(function (b) { b.v = v3(); b.w = v3(); }); }
+    this.time += dt;
   };
 
   // durum (ağ ve kayıt için): [x,y,z,qw,qx,qy,qz] gövde başına, sabitler hariç

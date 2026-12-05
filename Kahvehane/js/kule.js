@@ -10,8 +10,7 @@
     ters:   { name: 'Ters Köşe', ico: '🔄', desc: 'Sıranın yönü değişir.', target: false, count: 4 },
     titrek: { name: 'Parkinsonlu Eller', ico: '🫨', desc: 'Seçtiğin oyuncunun eli bir sonraki turunda zangır zangır titrer.', target: true, count: 4 },
     bidaha: { name: "Bi' Tane Daha!", ico: '➕', desc: 'Seçtiğin oyuncu turunda bir blok fazla çeker (üst üste biner).', target: true, count: 5 },
-    sira:   { name: 'Sıranı Yedin', ico: '⏭️', desc: 'Senden sonraki oyuncunun sırası atlanır.', target: false, count: 4 },
-    yumruk: { name: 'Masaya Yumruk', ico: '👊', desc: 'Masaya vurursun, kule sallanır. Yıkılırsa suç senin!', target: false, count: 3 },
+    yumruk: { name: 'Masaya Yumruk', ico: '👊', desc: 'Masaya vurursun, kule sallanır. Ayakta kalırsa bu tur blok çekmezsin, kule sonrakine sallantılı kalır. Yıkılırsa suç senin!', target: false, count: 4 },
     duman:  { name: 'Fokur Fokur', ico: '💨', desc: 'Seçtiğin oyuncunun turunda kulenin etrafı nargile dumanıyla kaplanır.', target: true, count: 4 },
     tekel:  { name: 'Bir Elin Cebinde', ico: '🫳', desc: 'Seçtiğin oyuncu turunda blokları sadece itebilir, çekemez.', target: true, count: 4 },
     iade:   { name: 'Aynen İade', ico: '↩️', desc: 'Sana atılan kartı sahibine geri yollar (kart sana atılınca kullanılır).', target: false, count: 4, reaction: true }
@@ -87,6 +86,7 @@
   }
   function beginTurn(st, now, events) {
     var p = st.players[st.turn];
+    st.punchPending = null; st.busy = false;
     st.cur = p.pend || {}; p.pend = {};
     st.pulls = 1 + (st.cur.plus || 0);
     st.pullsDone = 0;
@@ -145,9 +145,8 @@
         } else if (card.k === 'ters') {
           st.dir = -st.dir;
           events.push({ t: 'dir', dir: st.dir });
-        } else if (card.k === 'sira') {
-          st.skip++;
         } else if (card.k === 'yumruk') {
+          st.punchPending = pidx; st.busy = true;
           events.push({ t: 'punch', pid: p.id, strength: 1 });
         } else if (def.target) {
           var tp = st.players[ti];
@@ -176,6 +175,14 @@
           }
         }
         applyEffect(st, rf.card, rf.to, rf.from, events);
+        break;
+      }
+      case 'punchOk': {   // yumruktan sonra kule ayakta kaldı: oynayan bu tur çekmez
+        if (st.phase !== 'play' || pidx !== st.turn || st.punchPending !== pidx) { err = 'Geçersiz.'; break; }
+        st.punchPending = null; st.busy = false;
+        if (a.snap) st.snap = a.snap;
+        events.push({ t: 'punchPass', pid: p.id });
+        endTurn(st, now, events, { noCard: true });
         break;
       }
       case 'grab': {      // blok seçildi / bırakıldı (yalnızca kart oynanmasını kilitlemek için)

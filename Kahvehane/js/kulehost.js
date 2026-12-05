@@ -74,7 +74,7 @@
       if (s.phase !== 'play' || s.turnAt !== turnAt) return;
       var pi = self.idx(pid), p = s.players[pi];
       var played = self.botCard(pi);
-      if (played === 'pass') return;
+      if (played === 'pass' || played === 'yumruk') return;   // yumruk: kule ayakta kalırsa çekmeden geçer
       self.later(played ? 1300 : 200, function () {
         if (self.state.phase !== 'play' || self.state.turnAt !== turnAt) return;
         if (self.onBotTurn) self.onBotTurn(pid, self.viewFor(pid));
@@ -98,7 +98,7 @@
         var r = this.dispatch({ type: 'play', pid: p.id, card: tc.id, target: s.players[ti].id });
         return r.ok ? tc.k : null;
       }
-      var other = p.hand.filter(function (x) { return x.k === 'sira' || x.k === 'ters' || (x.k === 'yumruk' && rng() < 0.25); })[0];
+      var other = p.hand.filter(function (x) { return (x.k === 'ters' && rng() < 0.5) || (x.k === 'yumruk' && rng() < 0.3); })[0];
       if (other) { var r2 = this.dispatch({ type: 'play', pid: p.id, card: other.id }); return r2.ok ? other.k : null; }
     }
     return null;
