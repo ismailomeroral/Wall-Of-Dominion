@@ -150,14 +150,17 @@
       var ms = s.rules.turnSeconds * 1000;
       this.deadline = Date.now() + ms * this.speed;
       this.deadlineTotal = ms;
-      var seq0 = s.seq;
+      // Sıra ilerleyince schedule() bu zamanlayıcıyı zaten iptal eder. Çay, nargile, eğilme gibi hamleler
+      // durum sayacını (seq) artırır ama sırayı değiştirmez: sayaca bakıp vazgeçme, yoksa masa kilitlenir.
+      var turnNo0 = s.turnNo, phase0 = s.phase;
       this.later(ms, function () {
-        if (self.state.seq !== seq0) return;
-        var st = self.state, p = st.players[st.turn];
+        var st = self.state, p = st.players[st.turn], r;
+        if (st.turnNo !== turnNo0 || st.phase !== phase0) return;
         var keep = {}; if (st.footGames[st.turn]) keep[st.footGames[st.turn].tile] = 1;
         self.autoPut(st.turn);
-        if (st.phase === 'draw') self.dispatch({ type: 'draw', pid: p.id, from: 'deck', afk: true });
-        else self.dispatch({ type: 'discard', pid: p.id, tile: OB.chooseDiscard(st, st.turn, keep).id, afk: true });
+        if (st.phase === 'draw') r = self.dispatch({ type: 'draw', pid: p.id, from: 'deck', afk: true });
+        else r = self.dispatch({ type: 'discard', pid: p.id, tile: OB.chooseDiscard(st, st.turn, keep).id, afk: true });
+        if (!r.ok) self.later(1000, function () { self.schedule(); });
       });
     }
   };

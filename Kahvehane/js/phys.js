@@ -211,10 +211,15 @@
     var bodies = this.bodies, nb = bodies.length, i, j, k;
     for (i = 0; i < nb; i++) { bodies[i].update(); bodies[i].idx = i; }
     // ---- temaslar (kare başına bir kez) ----
-    var contacts = [], boxes = bodies.map(function (b) { return b.aabb(); }), M = 0.05;
+    var frozenKeep = {}, contacts = [], boxes = bodies.map(function (b) { return b.aabb(); }), M = 0.05;
     for (i = 0; i < nb; i++) for (j = i + 1; j < nb; j++) {
       var A = bodies[i], B = bodies[j];
-      if ((A.static || A.kin || A.frozen) && (B.static || B.kin || B.frozen)) continue;
+      if ((A.static || A.kin || A.frozen) && (B.static || B.kin || B.frozen)) {
+        // donmuş çift çözülmez ama taşıdığı yük unutulmaz (çözülünce yığın çökmesin)
+        var fk = i + ':' + j; if (this.cache[fk]) frozenKeep[fk] = this.cache[fk];
+        else { fk = j + ':' + i; if (this.cache[fk]) frozenKeep[fk] = this.cache[fk]; }
+        continue;
+      }
       if (A.ghost || B.ghost) continue;
       var a = boxes[i], c = boxes[j];
       if (a.max[0] < c.min[0] - M || a.min[0] > c.max[0] + M || a.max[1] < c.min[1] - M || a.min[1] > c.max[1] + M || a.max[2] < c.min[2] - M || a.min[2] > c.max[2] + M) continue;
@@ -222,7 +227,7 @@
     }
     // aşağıdan yukarı çöz: yığın yükü katman katman iletilir (geri konan blokların sırası karışmasın)
     contacts.sort(function (x, y) { return x.p[1] - y.p[1]; });
-    var cache = this.cache, newCache = {}, muFn = this.muFn, capFn = this.capFn;
+    var cache = this.cache, newCache = frozenKeep, muFn = this.muFn, capFn = this.capFn;
     var C = contacts.length, ST = 72, D = new Float64Array(C * ST);
     // gövde başlangıç durumu (temas ayrılması için)
     var P0 = new Float64Array(nb * 3), IM = new Float64Array(nb);
@@ -366,6 +371,23 @@
     this.calm = calm ? this.calm + dt : 0;
     if (this.calm > 0.7) { this.asleep = true; bodies.forEach(function (b) { b.v = v3(); b.w = v3(); }); }
     this.time += dt;
+  };
+
+  // Duran yığının taşıma kuvvetlerini önceden hesapla: konumlar değişmez, yalnızca sıcak başlatma dolar.
+  // (Sıfır kuvvetle uyanan yüksek yığın bir an çöker ve bloklar kayar.)
+  World.prototype.prime = function (dt, n) {
+    var st = this.bodies.map(function (b) { return { p: b.p, q: b.q }; }), as = this.asleep, calm = this.calm, tm = this.time;
+    for (var k = 0; k < n; k++) {
+      this.asleep = false;
+      this.step(dt);
+      this.bodies.forEach(function (b, i) { b.p = st[i].p.slice(); b.q = st[i].q.slice(); b.v = v3(); b.w = v3(); b.update(); });
+    }
+    this.asleep = as; this.calm = calm; this.time = tm;
+  };
+  // tek gövdenin temas belleğini sil (yeri elle değiştirildi)
+  World.prototype.forget = function (b) {
+    var c = this.cache, id = this.bodies.indexOf(b);
+    Object.keys(c).forEach(function (k) { var s = k.split(':'); if (+s[0] === id || +s[1] === id) delete c[k]; });
   };
 
   // durum (ağ ve kayıt için): [x,y,z,qw,qx,qy,qz] gövde başına, sabitler hariç

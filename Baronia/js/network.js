@@ -401,6 +401,22 @@
   };
 
   LobbyHost.prototype.removePlayer = function (playerId) {
+    var removed = this.players.filter(function (p) {
+      return p.id === playerId && !p.isHost;
+    })[0];
+    var conn = removed && removed.peerId ? this.connections[removed.peerId] : null;
+    if (conn) {
+      // Drop the connection too, otherwise the kicked guest still receives START_GAME
+      delete this.connections[removed.peerId];
+      if (conn.open) conn.send({ type: 'KICKED' });
+      setTimeout(function () {
+        try {
+          conn.close();
+        } catch (e) {
+          // ignore
+        }
+      }, 200);
+    }
     this.players = this.players.filter(function (p) {
       return p.id !== playerId || p.isHost;
     });
@@ -461,6 +477,7 @@
     this.onNotFound = opts.onNotFound || null;
     this.onConnected = opts.onConnected || function () {};
     this.onIdAssigned = opts.onIdAssigned || function () {};
+    this.onKicked = opts.onKicked || function () {};
     this.peer = null;
     this.conn = null;
     this.connectTimer = null;
@@ -504,6 +521,11 @@
         if (self.destroyed || !msg || !msg.type) return;
         if (msg.type === 'ROOM_FULL') {
           self.onError('Bu oda dolu (en fazla 8 oyuncu).');
+          return;
+        }
+        if (msg.type === 'KICKED') {
+          self.destroy();
+          self.onKicked();
           return;
         }
         if (msg.type === 'ASSIGN_ID' && msg.playerId) {
@@ -739,6 +761,22 @@
     return seats;
   };
 
+  // A connection may only act for its own seat. An unbound connection may claim a human guest seat
+  // that has no other live connection (message arriving before JOIN_GAME after a reconnect).
+  GameHost.prototype.canConnActAs = function (conn, playerId) {
+    if (!playerId) return false;
+    if (conn._cmPlayerId) return conn._cmPlayerId === playerId && this.connections[playerId] === conn;
+    var state = this.getState();
+    var players = (state && state.players) || [];
+    var seat = null;
+    for (var i = 0; i < players.length; i++) {
+      if (players[i].id === playerId) seat = players[i];
+    }
+    if (!seat || seat.isBot || playerId === this.hostPlayerId) return false;
+    var live = this.connections[playerId];
+    return !live || live === conn || !live.open;
+  };
+
   GameHost.prototype.init = function () {
     var self = this;
     if (self.destroyed) return;
@@ -845,6 +883,13 @@
             }
           }
 
+          // Claiming another seat on the same connection releases the previous one
+          var oldPid = conn._cmPlayerId;
+          if (oldPid && oldPid !== reqId && self.connections[oldPid] === conn) {
+            delete self.connections[oldPid];
+            delete self.connectedPlayerIds[oldPid];
+          }
+
           var prevConn = self.connections[reqId];
           if (prevConn && prevConn !== conn) {
             prevConn._cmSuperseded = true;
@@ -880,6 +925,7 @@
 
         if (msg.type === 'SYNC_REQUEST') {
           var syncPid = msg.playerId || conn._cmPlayerId;
+          if (!self.canConnActAs(conn, syncPid)) return;
           if (syncPid && self.connections[syncPid] !== conn) {
             self.connections[syncPid] = conn;
             conn._cmPlayerId = syncPid;
@@ -901,6 +947,7 @@
 
         if (msg.type === 'ACTION') {
           var actPid = msg.playerId || conn._cmPlayerId;
+          if (!self.canConnActAs(conn, actPid)) return;
           if (actPid && self.connections[actPid] !== conn) {
             self.connections[actPid] = conn;
             conn._cmPlayerId = actPid;

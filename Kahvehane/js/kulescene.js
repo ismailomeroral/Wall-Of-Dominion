@@ -260,7 +260,7 @@
       case 'punch':
         this.say(e.pid, 'Hoppaa!', 1200, 'bad');
         if (this.onPunch) this.onPunch(e);
-        return this.slam(seat).then(function () { return sleep(200); });
+        return Promise.race([this.slam(seat), sleep(1200)]).then(function () { return sleep(200); });
       case 'placed':
         S.knock();
         if (e.pts) { var sp = this.seatScreenPoint(e.pid); this.tokenFly(sp, { x: sp.x, y: sp.y - 60 }, '+' + e.pts, '#7ee0a0'); }

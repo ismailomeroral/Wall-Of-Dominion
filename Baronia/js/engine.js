@@ -58,7 +58,7 @@
         color: colors[idx],
         isBot: Boolean(p.isBot),
         cash: BD.STARTING_CASH,
-        bank: BD.STARTING_BANK,
+        bank: BD.STARTING_BANK + idx * BD.SEAT_START_BONUS,
         pos: 0,
         inInspection: false,
         bankrupt: false,
@@ -106,6 +106,9 @@
       'BARONIA (İstanbul) başladı! Herkese ' + BD.STARTING_CASH + '₺ Nakit + ' + BD.STARTING_BANK + '₺ Banka sermayesi verildi.',
       'system'
     );
+    if (players.length > 1) {
+      appendLog(state, 'Sıra dengesi: sonra başlayan her oyuncu bir öncekinden ' + BD.SEAT_START_BONUS + '₺ fazla banka parasıyla başlar.', 'system');
+    }
     return state;
   }
 
@@ -463,8 +466,9 @@
     var activeLoans = player.loans.length;
 
     return BD.LOAN_PACKAGES.map(function (pkg) {
-      var rate = isFirstLoan ? 0 : pkg.interestRate;
-      var totalRepay = isFirstLoan ? pkg.principal : BD.round5(pkg.principal * (1 + rate));
+      var isInterestFree = isFirstLoan && Boolean(pkg.firstLoanInterestFree);
+      var rate = isInterestFree ? 0 : pkg.interestRate;
+      var totalRepay = isInterestFree ? pkg.principal : BD.round5(pkg.principal * (1 + rate));
       var installmentAmount = Math.round(totalRepay / pkg.installments);
       var eligible = activeLoans < BD.MAX_ACTIVE_LOANS && propCount >= pkg.minProperties && !player.bankrupt;
       var reason = '';
@@ -482,7 +486,7 @@
         totalRepay: totalRepay,
         installmentAmount: installmentAmount,
         graceTurns: BD.LOAN_GRACE_TURNS,
-        isZeroInterest: isFirstLoan,
+        isZeroInterest: isInterestFree,
         minProperties: pkg.minProperties,
         description: pkg.description,
         eligible: eligible,
@@ -528,10 +532,44 @@
     return false;
   }
 
+  // Pays out a settled debt to whoever is owed: one creditor, or every player in payeeIds.
+  function creditDebtPayees(state, debt, amount) {
+    if (Array.isArray(debt.payeeIds) && debt.payeeIds.length > 0) {
+      var share = Math.floor(amount / debt.payeeIds.length);
+      for (var i = 0; i < debt.payeeIds.length; i++) {
+        var payee = getPlayerById(state, debt.payeeIds[i]);
+        if (payee && !payee.bankrupt) creditPlayer(payee, share, debt.receiveAccount || 'cash');
+      }
+      return;
+    }
+    if (debt.creditorId && debt.creditorId !== 'bank') {
+      var creditor = getPlayerById(state, debt.creditorId);
+      if (creditor && !creditor.bankrupt) creditPlayer(creditor, amount, debt.receiveAccount || 'cash');
+    }
+  }
+
+  // Moves on after the pending debt is settled: next queued debt first, then the interrupted landing.
+  function resumeAfterDebt(state, player, debt) {
+    var queue = debt.queue || [];
+    if (queue.length > 0) {
+      var next = queue[0];
+      next.queue = queue.slice(1);
+      state.pendingDebt = next;
+      state.phase = 'DEBT_RESOLUTION';
+      return;
+    }
+    state.pendingDebt = null;
+    if (typeof debt.resumeLandingTile === 'number') {
+      resolveLanding(state, player, debt.resumeLandingTile, debt.resumeIsTeleport);
+    } else {
+      state.phase = debt.resumePhase || 'POST_ROLL';
+    }
+  }
+
   function processStartCrossing(state, player, landedExactOnStart, moveRecord) {
     var baseBonus = landedExactOnStart ? BD.START_LAND_BONUS : BD.START_PASS_BONUS;
     var marketBonus = getPlayerMarketStartIncome(state, player.id);
-    var interestBonus = player.bank > 0 ? Math.round(player.bank * BD.BANK_INTEREST_RATE) : 0;
+    var interestBonus = player.bank > 0 ? Math.min(BD.BANK_INTEREST_MAX, Math.round(player.bank * BD.BANK_INTEREST_RATE)) : 0;
     var totalGain = baseBonus + marketBonus + interestBonus;
 
     creditPlayer(player, totalGain, 'bank');
@@ -605,6 +643,69 @@
     return { debtRequired: 0 };
   }
 
+  // Charges the dondurmacı fee for passing one tile. Returns a debt record when the player cannot pay it.
+  function chargePassFee(state, player, tileIndex, destPos, moveRecord) {
+    var own = state.ownership[tileIndex];
+    if (!own || own.type !== 'plot' || own.shopType !== 'dondurmaci' || own.ownerId === player.id || own.closedTurnsRemaining > 0) {
+      return null;
+    }
+    var owner = getPlayerById(state, own.ownerId);
+    if (!owner || owner.bankrupt) return null;
+    var eff = getTileEffectiveNumbers(state, tileIndex);
+    var passFee = eff ? eff.passFee : 0;
+    if (passFee <= 0) return null;
+
+    var tileName = BD.TILES[tileIndex].name;
+    if (getPlayerTotalFunds(player) < passFee) {
+      return {
+        playerId: player.id,
+        amount: passFee,
+        creditorId: owner.id,
+        reason: tileName + ' Dondurmacı geçiş ücreti',
+        preferAccount: 'cash',
+        receiveAccount: 'cash',
+        resumePhase: 'POST_ROLL',
+        resumeLandingTile: destPos,
+        resumeIsTeleport: false
+      };
+    }
+
+    var split = deductFunds(player, passFee, 'cash');
+    creditPlayer(owner, passFee, 'cash');
+    recordTransaction(state, 'payment', player.id, owner.id, passFee, tileName + ' Dondurmacı Geçişi', '🍦', {
+      account: 'cash',
+      split: split
+    });
+    moveRecord.dondurmaciHits.push({ tileIndex: tileIndex, ownerId: owner.id, ownerName: owner.name, amount: passFee });
+    appendLog(
+      state,
+      '🍦 ' + player.name + ', ' + tileName + ' önünden geçerken ' + owner.name + ' kasasına ' + passFee + '₺ ödedi.',
+      'expense'
+    );
+    return null;
+  }
+
+  // Charges every tile passed on the path (not the destination) and returns the unpaid debts.
+  function chargePassFees(state, player, path, destPos, moveRecord) {
+    var debts = [];
+    for (var i = 0; i < path.length - 1; i++) {
+      var debt = chargePassFee(state, player, path[i], destPos, moveRecord);
+      if (debt) debts.push(debt);
+    }
+    return debts;
+  }
+
+  // Every unpaid fee on the path is owed, so they are queued; with none left the landing is resolved.
+  function enterDebtsOrLand(state, player, debts, destPos) {
+    if (debts.length > 0) {
+      debts[0].queue = debts.slice(1);
+      state.pendingDebt = debts[0];
+      state.phase = 'DEBT_RESOLUTION';
+      return;
+    }
+    resolveLanding(state, player, destPos, false);
+  }
+
   function applyLoanDeductionAfterDebt(player) {
     var dueTotal = 0;
     for (var i = 0; i < player.loans.length; i++) {
@@ -672,7 +773,10 @@
             totalInvested += own.costPaid || 0;
           }
         }
-        var bonus = totalInvested > 0 ? Math.max(150, BD.round5(totalInvested * 0.2)) : 150;
+        var bonus = Math.min(
+          BD.CUSTOMER_RUSH_MAX,
+          Math.max(BD.CUSTOMER_RUSH_MIN, BD.round5(totalInvested * BD.CUSTOMER_RUSH_RATE))
+        );
         creditPlayer(player, bonus, 'cash');
         recordTransaction(state, 'income', 'bank', player.id, bonus, 'Müşteri Akını Cirosu', '🎉', {
           account: 'cash',
@@ -1087,9 +1191,12 @@
         appendLog(state, player.name + ' herkese ' + card.amount + '₺ dağıttı (-' + totalPay + '₺).', 'expense');
         state.phase = 'POST_ROLL';
       } else {
-        chargePlayerOrEnterDebt(state, player, totalPay, 'bank', card.title, 'POST_ROLL', null, false, {
+        chargePlayerOrEnterDebt(state, player, totalPay, 'players', card.title, 'POST_ROLL', null, false, {
           preferAccount: 'cash',
           icon: card.icon
+        });
+        state.pendingDebt.payeeIds = targets.map(function (p) {
+          return p.id;
         });
       }
       return;
@@ -1270,7 +1377,6 @@
     if (existingOwn) {
       existingOwn.ownerId = winner.id;
       existingOwn.costPaid = auc.currentBid;
-      existingOwn.closedTurnsRemaining = 0;
     } else {
       state.ownership[auc.tileIndex] = {
         ownerId: winner.id,
@@ -1520,6 +1626,10 @@
         'expense'
       );
       current.loans.splice(loanIdx, 1);
+      // The overdue installment belonged to this loan, so closing it settles the pending debt too
+      if (state.phase === 'DEBT_RESOLUTION' && state.pendingDebt && state.pendingDebt.isLoanInstallment) {
+        resumeAfterDebt(state, current, state.pendingDebt);
+      }
       return { state: state };
     }
 
@@ -1528,6 +1638,12 @@
       var sellOwn = state.ownership[sellIdx];
       if (!sellOwn || sellOwn.ownerId !== current.id) {
         return { state: state, error: 'Bu mülk sana ait değil.' };
+      }
+      if (
+        (state.phase === 'TADILAT_CHOICE' && state.pendingTadilat && state.pendingTadilat.tileIndex === sellIdx) ||
+        (state.phase === 'HUB_ACTION' && state.pendingHub && state.pendingHub.tileIndex === sellIdx)
+      ) {
+        return { state: state, error: 'Önce bu mülkle ilgili bekleyen kararı tamamlamalısın.' };
       }
       var refund = BD.round5((sellOwn.costPaid || 0) * BD.SALE_REFUND_RATE);
       creditPlayer(current, refund, 'bank');
@@ -1615,7 +1731,7 @@
 
       appendLog(state, current.name + ' zar attı: ' + d, 'dice');
 
-      var dondurmaciDebt = null;
+      var rollDebts = [];
       var loanDebtDue = 0;
 
       for (var pIdx = 0; pIdx < path.length; pIdx++) {
@@ -1630,52 +1746,13 @@
         }
 
         if (!isFinalStep) {
-          var stepOwn = state.ownership[stepTile];
-          if (
-            stepOwn &&
-            stepOwn.type === 'plot' &&
-            stepOwn.shopType === 'dondurmaci' &&
-            stepOwn.ownerId !== current.id &&
-            stepOwn.closedTurnsRemaining <= 0
-          ) {
-            var dondOwner = getPlayerById(state, stepOwn.ownerId);
-            if (dondOwner && !dondOwner.bankrupt) {
-              var dondEff = getTileEffectiveNumbers(state, stepTile);
-              var passFee = dondEff ? dondEff.passFee : 0;
-              if (passFee > 0) {
-                if (getPlayerTotalFunds(current) >= passFee) {
-                  var dSplit = deductFunds(current, passFee, 'cash');
-                  creditPlayer(dondOwner, passFee, 'cash');
-                  recordTransaction(state, 'payment', current.id, dondOwner.id, passFee, BD.TILES[stepTile].name + ' Dondurmacı Geçişi', '🍦', {
-                    account: 'cash',
-                    split: dSplit
-                  });
-                  moveRecord.dondurmaciHits.push({
-                    tileIndex: stepTile,
-                    ownerId: dondOwner.id,
-                    ownerName: dondOwner.name,
-                    amount: passFee
-                  });
-                  appendLog(
-                    state,
-                    '🍦 ' + current.name + ', ' + BD.TILES[stepTile].name + ' önünden geçerken ' + dondOwner.name + ' kasasına ' + passFee + '₺ ödedi.',
-                    'expense'
-                  );
-                } else {
-                  dondurmaciDebt = {
-                    amount: passFee,
-                    creditorId: dondOwner.id,
-                    reason: BD.TILES[stepTile].name + ' Dondurmacı geçiş ücreti'
-                  };
-                }
-              }
-            }
-          }
+          var feeDebt = chargePassFee(state, current, stepTile, destPos, moveRecord);
+          if (feeDebt) rollDebts.push(feeDebt);
         }
       }
 
       if (loanDebtDue > 0) {
-        state.pendingDebt = {
+        rollDebts.unshift({
           playerId: current.id,
           amount: loanDebtDue,
           creditorId: 'bank',
@@ -1685,29 +1762,11 @@
           resumePhase: 'POST_ROLL',
           resumeLandingTile: destPos,
           resumeIsTeleport: false
-        };
-        state.phase = 'DEBT_RESOLUTION';
+        });
         appendLog(state, current.name + ' kredi taksiti (' + loanDebtDue + '₺) için nakit bulmalı!', 'alert');
-        return { state: state };
       }
 
-      if (dondurmaciDebt) {
-        state.pendingDebt = {
-          playerId: current.id,
-          amount: dondurmaciDebt.amount,
-          creditorId: dondurmaciDebt.creditorId,
-          reason: dondurmaciDebt.reason,
-          preferAccount: 'cash',
-          receiveAccount: 'cash',
-          resumePhase: 'POST_ROLL',
-          resumeLandingTile: destPos,
-          resumeIsTeleport: false
-        };
-        state.phase = 'DEBT_RESOLUTION';
-        return { state: state };
-      }
-
-      resolveLanding(state, current, destPos, false);
+      enterDebtsOrLand(state, current, rollDebts, destPos);
       return { state: state };
     }
 
@@ -1879,12 +1938,7 @@
         return { state: state, error: 'Borcu ödemek için toplam ' + debt.amount + '₺ bakiyen olmalı (Mülk satabilir veya kredi çekebilirsin).' };
       }
       var debtSplit = deductFunds(current, debt.amount, debt.preferAccount || 'bank');
-      if (debt.creditorId && debt.creditorId !== 'bank') {
-        var cred = getPlayerById(state, debt.creditorId);
-        if (cred && !cred.bankrupt) {
-          creditPlayer(cred, debt.amount, debt.receiveAccount || 'cash');
-        }
-      }
+      creditDebtPayees(state, debt, debt.amount);
       if (debt.isLoanInstallment) {
         applyLoanDeductionAfterDebt(current);
       }
@@ -1893,16 +1947,7 @@
         split: debtSplit
       });
       appendLog(state, current.name + ' bekleyen borcunu ödedi: -' + debt.amount + '₺ (' + debt.reason + ')', 'expense');
-      var resumeTile = debt.resumeLandingTile;
-      var resumeTeleport = debt.resumeIsTeleport;
-      var resumePhase = debt.resumePhase || 'POST_ROLL';
-      state.pendingDebt = null;
-
-      if (typeof resumeTile === 'number') {
-        resolveLanding(state, current, resumeTile, resumeTeleport);
-      } else {
-        state.phase = resumePhase;
-      }
+      resumeAfterDebt(state, current, debt);
       return { state: state };
     }
 
@@ -1911,6 +1956,9 @@
         return { state: state, error: 'İflas sadece ödenemeyen borç durumunda ilan edilir.' };
       }
       var bDebt = state.pendingDebt;
+      if (getPlayerTotalFunds(current) >= bDebt.amount) {
+        return { state: state, error: 'Borcu ödeyecek bakiyen var, iflas ilan edemezsin.' };
+      }
       var owned = getPlayerPropertyIndices(state, current.id);
       var liquidation = Math.max(0, getPlayerTotalFunds(current));
       for (var m = 0; m < owned.length; m++) {
@@ -1918,11 +1966,12 @@
         liquidation += BD.round5((state.ownership[pIdx].costPaid || 0) * BD.SALE_REFUND_RATE);
         delete state.ownership[pIdx];
       }
-      if (bDebt.creditorId && bDebt.creditorId !== 'bank') {
-        var bCred = getPlayerById(state, bDebt.creditorId);
-        if (bCred && !bCred.bankrupt && liquidation > 0) {
-          creditPlayer(bCred, liquidation, 'bank');
-        }
+      // Creditors get what they are owed, in order, and never more; the rest of the estate goes to the bank
+      var unpaidDebts = [bDebt].concat(bDebt.queue || []);
+      for (var ud = 0; ud < unpaidDebts.length && liquidation > 0; ud++) {
+        var share = Math.min(liquidation, unpaidDebts[ud].amount);
+        creditDebtPayees(state, unpaidDebts[ud], share);
+        liquidation -= share;
       }
       current.cash = 0;
       current.bank = 0;
@@ -2061,7 +2110,12 @@
                 ' karesine gitti!',
               'expense'
             );
-            resolveLanding(state, current, taxiDest, false);
+          }
+          var fareDebts = chargePassFees(state, current, taxiPath, taxiDest, state.lastMove);
+          if (!paidFare) {
+            state.pendingDebt.queue = fareDebts;
+          } else {
+            enterDebtsOrLand(state, current, fareDebts, taxiDest);
           }
         } else {
           appendLog(
@@ -2069,7 +2123,7 @@
             '🚕 ' + current.name + ' kendi taksisiyle zar ' + td + ' atarak ücretsiz ' + BD.TILES[taxiDest].name + ' karesine gitti!',
             'event'
           );
-          resolveLanding(state, current, taxiDest, false);
+          enterDebtsOrLand(state, current, chargePassFees(state, current, taxiPath, taxiDest, state.lastMove), taxiDest);
         }
         return { state: state };
       }
@@ -2164,6 +2218,104 @@
     return { state: state, error: 'Bilinmeyen işlem: ' + type };
   }
 
+  var BOT_RESERVE = 150;
+  var BOT_REMOTE_UPGRADE_RESERVE = 700;
+  var BOT_PAYBACK_LAPS = 8;
+  var BOT_LOAN_MIN_GAIN = 150;
+  // With an average roll of 3.5 a player lands on about 2 of every 7 tiles and walks past the rest
+  var BOT_LAND_CHANCE = 2 / 7;
+
+  // Money taken from rivals also weakens them, so it counts for more than income paid by the bank
+  function estimateLapIncome(passFee, landRent, startBonus, opponentCount) {
+    return (opponentCount + 1) * (BOT_LAND_CHANCE * landRent + (1 - BOT_LAND_CHANCE) * passFee) + startBonus;
+  }
+
+  function scoreBotShop(state, player, tileIndex, shopType) {
+    var tile = BD.TILES[tileIndex];
+    var opponents = getActivePlayers(state).length - 1;
+    var stats = BD.getShopStats(shopType, tile.neighborhoodId);
+    var bonus = getNeighborhoodBonus(state, tileIndex, player.id);
+    var income = estimateLapIncome(stats.passFee, stats.landRent, stats.startBonus, opponents) * bonus.multiplier;
+    if (shopType === 'kafe') {
+      BD.NEIGHBORHOODS[tile.neighborhoodId].plotIndices.forEach(function (idx) {
+        var own = state.ownership[idx];
+        if (idx === tileIndex || !own || own.ownerId !== player.id) return;
+        var eff = getTileEffectiveNumbers(state, idx);
+        income +=
+          estimateLapIncome(eff.basePassFee, eff.baseLandRent, eff.baseStartBonus, opponents) * BD.KAFE_BONUS_BY_LEVEL[1];
+      });
+    }
+    // Reaching three of a kind unlocks upgrades, so leaning towards an owned type is worth a little extra
+    var sameType = getOwnedShopTypeCount(state, player.id, shopType);
+    if (sameType > 0) income *= 1.1;
+    return income * BOT_PAYBACK_LAPS - stats.cost;
+  }
+
+  // Best affordable shop for an empty plot, or null when nothing fits the budget
+  function pickBotShop(state, player, tileIndex, funds) {
+    var best = null;
+    Object.keys(BD.SHOP_TYPES).forEach(function (shopType) {
+      var cost = BD.getShopStats(shopType, BD.TILES[tileIndex].neighborhoodId).cost;
+      if (funds < cost + BOT_RESERVE) return;
+      var score = scoreBotShop(state, player, tileIndex, shopType);
+      if (!best || score > best.score) best = { shopType: shopType, score: score };
+    });
+    return best;
+  }
+
+  function pickBotInvestmentLoan(state, player) {
+    // The host can let the AI play one move for a disconnected human; never borrow on their behalf
+    if (!player.isBot) return null;
+    var offers = getAvailableLoanOffers(state, player.id).filter(function (o) {
+      return o.eligible && (o.isZeroInterest || getPlayerNetWorth(state, player.id) >= o.totalRepay * 2);
+    });
+    return offers[0] || null;
+  }
+
+  function pickBotUpgrade(state, player, funds) {
+    var opponents = getActivePlayers(state).length - 1;
+    var bestIdx = null;
+    var bestScore = 0;
+    getPlayerPropertyIndices(state, player.id).forEach(function (idx) {
+      var info = getUpgradeInfo(state, player.id, idx);
+      if (!info || !info.canUpgrade) return;
+      if (funds < info.cost + (info.isOnSite ? BOT_RESERVE + 100 : BOT_REMOTE_UPGRADE_RESERVE)) return;
+      var eff = getTileEffectiveNumbers(state, idx);
+      var growth = BD.LEVEL_INCOME_MULTIPLIERS[info.nextLevel] / BD.LEVEL_INCOME_MULTIPLIERS[info.currentLevel] - 1;
+      var gain = estimateLapIncome(eff.passFee, eff.landRent, eff.startBonus, opponents) * growth;
+      // On site the discount is worth taking even for slow earners; remote has to pay itself back
+      var score = info.isOnSite ? gain * BOT_PAYBACK_LAPS * 2 : gain * BOT_PAYBACK_LAPS * 2 - info.cost;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = idx;
+      }
+    });
+    return bestIdx;
+  }
+
+  function pickBotTeleport(state, player, funds) {
+    var best = null;
+    for (var t = 1; t < BD.TILES.length; t++) {
+      var tile = BD.TILES[t];
+      if (t === player.pos || tile.type === 'toptanci' || tile.subtype === 'musteri_akini') continue;
+      var own = state.ownership[t];
+      var score = null;
+      if (!own && tile.type === 'plot') {
+        var shop = pickBotShop(state, player, t, funds);
+        // An unaffordable plot is still a free, safe landing
+        score = shop ? 100 + Math.max(0, shop.score) : 0;
+      } else if (!own && (tile.type === 'landmark' || tile.type === 'utility')) {
+        score = funds >= tile.cost + BOT_RESERVE ? 100 + tile.cost * 0.5 : 0;
+      } else if (tile.type === 'event' || (own && own.ownerId === player.id)) {
+        score = 0;
+      }
+      if (score === null) continue;
+      // Ties go to the later tile: it is closer to the next start salary
+      if (!best || score >= best.score) best = { tileIndex: t, score: score };
+    }
+    return best;
+  }
+
   function chooseBotAction(state, allowHuman) {
     if (!state || state.phase === 'GAME_OVER') return null;
 
@@ -2204,72 +2356,31 @@
     }
 
     if (phase === 'BUY_PLOT') {
-      var plotTile = BD.TILES[player.pos];
-      var hood = BD.NEIGHBORHOODS[plotTile.neighborhoodId];
-      var ownedInHood = 0;
-      var hasKafe = false;
-      for (var i = 0; i < hood.plotIndices.length; i++) {
-        var o = state.ownership[hood.plotIndices[i]];
-        if (o && o.ownerId === player.id) {
-          ownedInHood++;
-          if (o.shopType === 'kafe') hasKafe = true;
+      var plotChoice = pickBotShop(state, player, player.pos, totalFunds);
+      var plotLoan = pickBotInvestmentLoan(state, player);
+      if (plotLoan) {
+        var fundedChoice = pickBotShop(state, player, player.pos, totalFunds + plotLoan.principal);
+        if (fundedChoice && (!plotChoice || fundedChoice.score > plotChoice.score + BOT_LOAN_MIN_GAIN)) {
+          return { type: 'TAKE_LOAN', packageId: plotLoan.id };
         }
       }
-
-      var candidates = ['magaza', 'kafe', 'market', 'dondurmaci'];
-      var chosenShop = null;
-      if (ownedInHood >= 1 && !hasKafe && totalFunds >= BD.getShopStats('kafe', plotTile.neighborhoodId).cost + 150) {
-        chosenShop = 'kafe';
-      } else {
-        for (var c = 0; c < candidates.length; c++) {
-          var st = BD.getShopStats(candidates[c], plotTile.neighborhoodId);
-          var reserve = candidates[c] === 'dondurmaci' ? 80 : 180;
-          if (totalFunds >= st.cost + reserve) {
-            chosenShop = candidates[c];
-            break;
-          }
-        }
-      }
-      if (!chosenShop) {
-        var cheap = BD.getShopStats('dondurmaci', plotTile.neighborhoodId);
-        if (totalFunds >= cheap.cost) {
-          chosenShop = 'dondurmaci';
-        }
-      }
-      return chosenShop ? { type: 'BUY_SHOP', shopType: chosenShop } : { type: 'SKIP_BUY' };
+      return plotChoice ? { type: 'BUY_SHOP', shopType: plotChoice.shopType } : { type: 'SKIP_BUY' };
     }
 
     if (phase === 'BUY_SPECIAL') {
       var specTile = BD.TILES[player.pos];
-      if (totalFunds >= specTile.cost + 150) {
+      if (totalFunds >= specTile.cost + BOT_RESERVE) {
         return { type: 'BUY_SPECIAL' };
+      }
+      var specLoan = pickBotInvestmentLoan(state, player);
+      if (specLoan && totalFunds + specLoan.principal >= specTile.cost + BOT_RESERVE) {
+        return { type: 'TAKE_LOAN', packageId: specLoan.id };
       }
       return { type: 'SKIP_BUY' };
     }
 
     if (phase === 'CHOOSE_TELEPORT') {
-      var bestPlot = null;
-      var bestScore = -1;
-      var safeFallback = null;
-      for (var t = 1; t < BD.TILES.length; t++) {
-        var tl = BD.TILES[t];
-        if (t === player.pos || tl.type === 'toptanci' || tl.subtype === 'musteri_akini') continue;
-        if (safeFallback === null && (tl.type === 'event' || (state.ownership[t] && state.ownership[t].ownerId === player.id))) {
-          safeFallback = t;
-        }
-        if (tl.type === 'plot' && !state.ownership[t]) {
-          var mult = BD.NEIGHBORHOODS[tl.neighborhoodId].multiplier;
-          var minCost = BD.getShopStats('dondurmaci', tl.neighborhoodId).cost;
-          if (totalFunds >= minCost + 100 && mult > bestScore) {
-            bestScore = mult;
-            bestPlot = t;
-          }
-        }
-      }
-      if (bestPlot === null && safeFallback === null) {
-        safeFallback = player.pos === 2 ? 17 : 2;
-      }
-      return { type: 'CHOOSE_TELEPORT', targetTileIndex: bestPlot !== null ? bestPlot : safeFallback };
+      return { type: 'CHOOSE_TELEPORT', targetTileIndex: pickBotTeleport(state, player, totalFunds).tileIndex };
     }
 
     if (phase === 'TADILAT_CHOICE') {
@@ -2288,15 +2399,32 @@
       var offers = getAvailableLoanOffers(state, player.id).filter(function (o) {
         return o.eligible;
       });
+      var shortfall = debt.amount - totalFunds;
       if (offers.length > 0) {
-        return { type: 'TAKE_LOAN', packageId: offers[0].id };
+        // Smallest package that covers the shortfall, otherwise the largest one available
+        var debtOffer = offers[offers.length - 1];
+        for (var of = 0; of < offers.length; of++) {
+          if (offers[of].principal >= shortfall) {
+            debtOffer = offers[of];
+            break;
+          }
+        }
+        return { type: 'TAKE_LOAN', packageId: debtOffer.id };
       }
       var owned = getPlayerPropertyIndices(state, player.id);
       if (owned.length > 0) {
         owned.sort(function (a, b) {
           return (state.ownership[a].costPaid || 0) - (state.ownership[b].costPaid || 0);
         });
-        return { type: 'SELL_PROPERTY', tileIndex: owned[0] };
+        // Cheapest single property that settles the debt; if none does, start from the cheapest
+        var sellIdx = owned[0];
+        for (var sp = 0; sp < owned.length; sp++) {
+          if (BD.round5((state.ownership[owned[sp]].costPaid || 0) * BD.SALE_REFUND_RATE) >= shortfall) {
+            sellIdx = owned[sp];
+            break;
+          }
+        }
+        return { type: 'SELL_PROPERTY', tileIndex: sellIdx };
       }
       return { type: 'DECLARE_BANKRUPTCY' };
     }
@@ -2304,25 +2432,15 @@
     if (phase === 'HUB_ACTION' && state.pendingHub) {
       var pHub = state.pendingHub;
       if (pHub.kind === 'heliport') {
-        var flyTarget = null;
-        for (var ht = 1; ht < BD.TILES.length; ht++) {
-          if (ht !== player.pos && BD.TILES[ht].type === 'plot' && !state.ownership[ht]) {
-            var hMinCost = BD.getShopStats('dondurmaci', BD.TILES[ht].neighborhoodId).cost;
-            if (totalFunds >= hMinCost + 120) {
-              flyTarget = ht;
-              break;
-            }
-          }
-        }
-        return { type: 'RESOLVE_HUB', choice: flyTarget !== null ? 'fly' : 'skip' };
+        return { type: 'RESOLVE_HUB', choice: pickBotTeleport(state, player, totalFunds).score > 0 ? 'fly' : 'skip' };
       }
       return { type: 'RESOLVE_HUB', choice: 'roll' };
     }
 
     if (phase === 'POST_ROLL') {
-      var upgInfo = getUpgradeInfo(state, player.id, player.pos);
-      if (upgInfo && upgInfo.canUpgrade && upgInfo.isOnSite && totalFunds >= upgInfo.cost + 250) {
-        return { type: 'UPGRADE_SHOP', tileIndex: player.pos };
+      var upgradeIdx = pickBotUpgrade(state, player, totalFunds);
+      if (upgradeIdx !== null) {
+        return { type: 'UPGRADE_SHOP', tileIndex: upgradeIdx };
       }
       return { type: 'END_TURN' };
     }

@@ -17,11 +17,12 @@
     ['home', 'lobby', 'game'].forEach(function (s) { $('screen-' + s).classList.toggle('active', s === screen); });
   }
   function modal(html, opts) {
+    if (G) G._openConfirm = null;   // Enter onayı yalnızca onu açan pencereye aittir
     $('modal-box').innerHTML = html;
     $('modal').classList.remove('hidden');
     $('modal').onclick = function (e) { if (e.target === $('modal') && !(opts && opts.sticky)) closeModal(); };
   }
-  function closeModal() { $('modal').classList.add('hidden'); $('modal-box').innerHTML = ''; }
+  function closeModal() { if (G) G._openConfirm = null; $('modal').classList.add('hidden'); $('modal-box').innerHTML = ''; }
   function fitCanvas(cv) {
     var r = cv.getBoundingClientRect(), d = Math.min(2, window.devicePixelRatio || 1);
     var w = Math.max(1, Math.round(r.width * d)), h = Math.max(1, Math.round(r.height * d));
@@ -314,7 +315,7 @@
       '<div><b>👀 Masaya eğil (E ya da masanın kenarına tıkla):</b> masa yukarı kayar, altta çıplak ayaklar görünür; taş taşıyan ayağa çarpıp geri it (şüphe barı dolar).</div>' +
       '<div><b>🙃 Ters okey (taş seç + R ya da sağ tık):</b> taşı okey diye kapalı koyarsın; açarken/işlerken okey sayılır. Masadaki bütün okeyler ters durur. 20 sn içinde kapalı taşa tıklayıp itiraz edilebilir: sahteyse koyan +101, itiraz eden −51; gerçek okeyse itiraz eden +101.</div>' +
       '<div><b>Avatarlara tıkla / G:</b> kaş-göz yap (göz kırp, kaş kaldır, gözle işaret…), suçla, (dumandaysan) çal, (eşinse) ayak altından ver. Bot eşine göz kırparsan ya da burnunu kaşırsan sana masanın altından taş uzatır; “şşş” yaparsan bir süre kimseyi ispiyonlamaz.</div>' +
-      '<div><b>☝️ Suçla (Q):</b> son 5 saniyede hile yapanı yakalarsan o +101 yer, sen −50 kazanırsın; haksızsan +101 senin. Suçlamada VAR tekrarı oyunun içinde oynar: dumansız masada hileli el ya da masa altındaki ayak yeniden gösterilir. Şüphe barı ≥70 olanın cezası ×2.</div>' +
+      '<div><b>☝️ Suçla (Q):</b> son 5 saniyede hile yapanı yakalarsan o +101 yer, sen −51 kazanırsın; haksızsan +101 senin. Suçlamada VAR tekrarı oyunun içinde oynar: dumansız masada hileli el ya da masa altındaki ayak yeniden gösterilir. Şüphe barı ≥70 olanın cezası ×2.</div>' +
       '<div><b>☕ Çay (T):</b> ocakçıdan çay iste. Ocakçı ara ara masaya bakar; hileyi o anda görürse kendisi yakalar. El sonunda en çok puanı alan çayları öder (çay defteri).</div>' +
       '<div><b>Yancı:</b> birinin yanına oturan seyirci. Oturduğu kişinin taşlarını görür, fısıldar, tost söyler, istediğini (patronu dahil) ispiyonlar; yanılırsa cezayı patronu yer.</div></div>' +
       '<div class="acts"><button class="primary" type="button" onclick="document.getElementById(\'modal\').classList.add(\'hidden\')">Anladım</button></div>';
@@ -355,6 +356,7 @@
     this.view = null;
     this.queue = [];
     this.busy = false;
+    this.born = performance.now();
     this.sel = [];
     this.pendingPlay = null;
     this.handIds = [];
@@ -387,8 +389,33 @@
   }
 
   GameSession.prototype.receive = function (msg) {
+    msg.at = performance.now();
     this.queue.push(msg);
     this.pump();
+  };
+
+  // Sekme arka planda mı? (bazı tarayıcılar örtülü pencereyi "görünür" sayar ama kare çizmez)
+  GameSession.prototype.stalled = function () {
+    return document.hidden || performance.now() - Math.max(this.scene.time || 0, this.born) > 1200;
+  };
+  // Olayların animasyonunu oynat; sekme arkadaysa ya da çok geride kaldıysak animasyonu atlayıp son duruma geç
+  GameSession.prototype.playEvents = function (events, view) {
+    var self = this, sc = this.scene;
+    var skip = function () {
+      sc.abort();
+      events.forEach(function (e) {
+        if (e.t === 'punch' && sc.onPunch) sc.onPunch(e);       // kule: yumruk fiziği animasyona bağlı değil
+        if (e.only === self.me) self.onPrivate(e);
+      });
+    };
+    if (this.stalled() || this.queue.length > 6) { skip(); return Promise.resolve(); }
+    var run = sc.runEvents(events, view);
+    if (this.kind === 'kule') return run;                       // kule olayları kısa ve zamanlayıcıyla sürer
+    return new Promise(function (res) {
+      var iv = setInterval(function () { if (self.stalled()) { sc.abort(); fin(); } }, 400);
+      function fin() { clearInterval(iv); res(); }
+      run.then(fin, function (e) { console.error(e); fin(); });
+    });
   };
 
   GameSession.prototype.pump = function () {
@@ -399,9 +426,11 @@
     var events = msg.events || [];
     var wasMyTurn = this.isMyTurn();
     if (this.kind === 'okey' && msg.view && msg.view.hand) msg.view.hand = msg.view.hand.map(function (t) { return Object.assign({}, t); });
-    var p = msg.resync ? Promise.resolve() : this.scene.runEvents(events, msg.view);
+    var p = msg.resync ? Promise.resolve() : this.playEvents(events, msg.view);
     p.catch(function (e) { console.error(e); }).then(function () {
       self.view = msg.view;
+      // süre, mesaj kuyrukta beklerken de işledi
+      if (msg.view.timeLeft != null) msg.view.timeLeft = Math.max(0, msg.view.timeLeft - (performance.now() - msg.at));
       if (self.kind === 'okey') self.applyMarks();
       self.scene.sync(msg.view);
       if (self.kind === 'kule') self.kuleSync(events);
@@ -1047,7 +1076,7 @@
 
   GameSession.prototype.askFlip = function (h) {
     var self = this, v = this.view, ow = v.players[h.owner];
-    modal('<h2>🙃 İtiraz: ters okey</h2><p>' + esc(ow ? ow.name : '') + ' bu taşı okey diye kapalı koydu. Çevirelim mi?</p><p>Sahteyse o <b>+101</b> yer, sen −50 kazanırsın. Gerçek okeyse <b>+101 sen</b> yersin.</p>' +
+    modal('<h2>🙃 İtiraz: ters okey</h2><p>' + esc(ow ? ow.name : '') + ' bu taşı okey diye kapalı koydu. Çevirelim mi?</p><p>Sahteyse o <b>+101</b> yer, sen −51 kazanırsın. Gerçek okeyse <b>+101 sen</b> yersin.</p>' +
       '<div class="acts"><button class="ghost" type="button" id="fl-no">Vazgeç</button><button class="danger" type="button" id="fl-yes">Çevir! (Enter)</button></div>');
     $('fl-no').onclick = closeModal;
     $('fl-yes').onclick = function () { closeModal(); self.act({ type: 'flip', meld: h.meld, tile: h.tile }); };
@@ -1454,7 +1483,11 @@
     // sekme arka plandayken (rAF durur) fizik ve botlar yine de ilerlesin
     this._kBg = setInterval(function () {
       var now = performance.now();
-      if (self.sim && now - (self._lastSimT || 0) > 120) { self.sim.update(50, now); self._lastSimT = now; self._simLast = 0; }
+      var gap = now - (self._lastSimT || now); if (!self._lastSimT) self._lastSimT = now;
+      if (!self.sim || gap <= 120) return;
+      // tarayıcı zamanlayıcıyı da seyreltir: geçen süreyi küçük dilimlerle tamamla (en çok 1.2 sn)
+      for (var left = Math.min(1200, gap); left > 0 && self.sim; left -= 33) { self.sim.update(Math.min(33, left), now - left); if (performance.now() - now > 400) break; }
+      self._lastSimT = performance.now(); self._simLast = 0;
     }, 50);
     this._kTick = setInterval(function () { if (self.view && self.kind === 'kule') { self.kuleStatus(); self.kuleHint(); } }, 400);
   };
@@ -1849,7 +1882,7 @@
     if (G.kind === 'okey' && G.view && !G.isYanci()) {
       var tag = (e.target && e.target.tagName) || '';
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-      if (e.key === 'Enter' && G._openConfirm && !$('modal').classList.contains('hidden')) { e.preventDefault(); G._openConfirm(); G._openConfirm = null; return; }
+      if (e.key === 'Enter' && G._openConfirm && !$('modal').classList.contains('hidden')) { e.preventDefault(); var okFn = G._openConfirm; G._openConfirm = null; okFn(); return; }
       var map = { ' ': 'guard', f: 'fan', e: 'peek', n: 'smoke', q: 'accuse', t: 'tea', a: 'foot', r: 'down' };
       var k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       if (map[k] && G.view.rules.hile && !e.repeat) { e.preventDefault(); G.okeyAction(map[k]); return; }

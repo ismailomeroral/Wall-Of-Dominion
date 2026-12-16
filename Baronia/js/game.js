@@ -70,6 +70,7 @@
     isDisconnected: false,
     disconnectReason: '',
     seatRequiredInfo: null,
+    saveDiscarded: false, // "Kaydı Sil & Çık" sonrası unload tekrar kaydetmesin
     manualModal: null, // 'bank' | 'props' | 'rules' | 'exit' | { type: 'tile', tileIndex }
     bankScreen: 'home',
     bankTransferAmount: 250,
@@ -261,7 +262,7 @@
   }
 
   function persistSessionAndState(stateObj) {
-    if (!runtime.session || !Storage) return;
+    if (!runtime.session || !Storage || runtime.saveDiscarded) return;
     var st = stateObj || runtime.state;
     var roomCode = Storage.normalizeRoomCode(runtime.session.roomCode);
     if (!roomCode) return;
@@ -1723,11 +1724,12 @@
       return;
     }
 
-    if (!st || runtime.isAnimating) {
+    if (!st) {
       if (!runtime.manualModal) closeModal();
       return;
     }
 
+    // Player-opened windows (bank, props, rules, tile info) open at once, even while a bot's move is animating
     if (runtime.manualModal) {
       if (runtime.manualModal === 'bank') {
         renderBankModal();
@@ -1745,6 +1747,11 @@
         renderTileInspectorModal(runtime.manualModal.tileIndex);
         return;
       }
+    }
+
+    if (runtime.isAnimating) {
+      closeModal();
+      return;
     }
 
     if (st.phase === 'GAME_OVER') {
@@ -2114,7 +2121,11 @@
         ? 'Kendi <strong>🚕 Taksi Durağındasın!</strong> İstersen ücretsiz 1–6 taksi zarı atıp ilerleyebilir veya burada kalabilirsin.'
         : '<strong>' +
           escapeHtml(owner ? owner.name : 'Rakip') +
-          '</strong> oyuncusunun Taksi Durağındasın! <strong>1–6 zar</strong> atıp gelen zar kadar ileri gideceksin ve <strong>50₺ + Zar × 35₺</strong> yol ücreti ödeyeceksin.';
+          '</strong> oyuncusunun Taksi Durağındasın! <strong>1–6 zar</strong> atıp gelen zar kadar ileri gideceksin ve <strong>' +
+          ((tile.baseFee || 50) + ((Engine.getTileEffectiveNumbers(runtime.state, hub.tileIndex) || {}).hubExtraFee || 0)) +
+          '₺ + Zar × ' +
+          (tile.perDieFee || 35) +
+          '₺</strong> yol ücreti ödeyeceksin.';
       btnsHtml =
         (hub.isOwner ? '<button type="button" id="btn-hub-skip" class="btn btn-ghost">Burada Kal</button>' : '') +
         '<button type="button" id="btn-hub-roll" class="btn btn-primary btn-lg">🚕 Taksi Zarı At (1–6)</button>';
@@ -2261,7 +2272,9 @@
         '<button type="button" id="debt-open-props" class="btn btn-blue btn-sm">🏢 Mülk Sat</button>' +
         '</div>' +
         '<div style="display:flex;gap:8px;">' +
-        '<button type="button" id="debt-bankrupt" class="btn btn-danger btn-sm">İflas Et</button>' +
+        '<button type="button" id="debt-bankrupt" class="btn btn-danger btn-sm" ' +
+        (canPay ? 'disabled' : '') +
+        '>İflas Et</button>' +
         '<button type="button" id="debt-pay" class="btn btn-primary" ' +
         (canPay ? '' : 'disabled') +
         '>Borcu Öde (' +
@@ -2287,6 +2300,12 @@
       sendPlayerAction({ type: 'PAY_PENDING_DEBT' });
     });
     document.getElementById('debt-bankrupt').addEventListener('click', function () {
+      // İflas geri alınamaz: ilk tıklama yalnızca onay ister
+      if (!this.getAttribute('data-confirm')) {
+        this.setAttribute('data-confirm', '1');
+        this.textContent = 'Emin misin? Elenirsin!';
+        return;
+      }
       sendPlayerAction({ type: 'DECLARE_BANKRUPTCY' });
     });
   }
@@ -3596,6 +3615,7 @@
     });
 
     document.getElementById('btn-exit-forget').addEventListener('click', function () {
+      runtime.saveDiscarded = true;
       if (Storage && sess && sess.roomCode) {
         Storage.clearActiveMatch(sess.roomCode);
       }
@@ -3794,7 +3814,11 @@
             return runtime.state;
           },
           onAction: function (pid, act) {
-            applyAuthoritativeAction(pid, act);
+            // Zar ve kart sonucunu yalnızca kurucu belirler; misafirden gelen zorlamaları yok say
+            var clean = Object.assign({}, act);
+            delete clean.forcedDice;
+            delete clean.forcedCardIndex;
+            applyAuthoritativeAction(pid, clean);
           },
           onPeersChange: function (peersMap, evt) {
             runtime.connectedPeers = peersMap || {};

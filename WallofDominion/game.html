@@ -178,6 +178,9 @@
         .chance-title-hero {
             animation: chanceTitleHeroIn 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
         }
+        /* Uzun kartlarda "Devam Et / Sakla" düğmeleri kaydırma alanının altında gizlenmesin */
+        #chance-card-footer-btns { position: sticky; bottom: -0.75rem; z-index: 5; padding: 0.5rem 0; background: linear-gradient(to top, rgba(15, 23, 42, 0.97) 70%, rgba(15, 23, 42, 0)); }
+        #chance-card-footer-btns:not(:has(button:not(.hidden))) { display: none; }
         .chance-stage-box {
             transition: opacity 0.44s cubic-bezier(0.2, 0.8, 0.2, 1), transform 0.44s cubic-bezier(0.2, 0.8, 0.2, 1);
         }
@@ -1070,13 +1073,18 @@
             return free ? free.color : validPref;
         }
 
+        // Oyuncu adları arayüze HTML olarak yazıldığından etiket karakterlerini baştan ayıkla
+        function cleanPlayerName(value, fallback = '') {
+            return String(value ?? '').replace(/[<>&"`]/g, '').replace(/'/g, '’').trim().slice(0, 22) || fallback;
+        }
+
         function createKingdomPlayerObject({ id, peerId = null, name, color, avatar, slotIndex = 0 }) {
             const pal = getPaletteForColor(color, slotIndex);
             const cleanColor = /^#[0-9a-fA-F]{6}$/.test(String(color || '')) ? color : pal.color;
             return {
                 id,
                 peerId,
-                name: String(name || pal.name).trim().slice(0, 22) || pal.name,
+                name: cleanPlayerName(name, pal.name),
                 color: cleanColor,
                 avatar: sanitizeAvatar(avatar, slotIndex),
                 darkColor: pal.dark,
@@ -1212,6 +1220,12 @@
         let multiplayerAwaitingCommit = false;
         let multiplayerActionAuthorized = false;
         let multiplayerSyncTimer = null;
+        let multiplayerSyncDeferred = false; // Onay beklerken oluşan değişiklikler onaydan sonra gönderilir
+        let multiplayerCommitWatchdog = null;
+        let multiplayerHostGoneTimer = null;
+        let multiplayerPendingProposal = null; // Host onayı beklenen son hamle paketi
+        let multiplayerLastAppliedProposal = null; // Host: en son uygulanan hamle (tekrar gelirse yeniden onaylanır)
+        let multiplayerStateEpoch = 0; // Dışarıdan oyun durumu uygulandıkça artar
         let activePlayerIndex = 0;
         let turnNumber = 1;
         let gameStartTime = null;
@@ -1267,6 +1281,34 @@
         let caravanAmbushActionPending = false;
         let tradeNonAggressionPacts = []; // { playerA, playerB, expiresAfterTurnOfPlayerId, turnsRemaining, readyToDecrementThisCycle }
         let camera = { x: 0, y: 0, zoom: 0.85 };
+
+        // Arka plandaki (gizli) sekmelerde tarayıcı requestAnimationFrame'i durdurur. Oyun mantığı taşıyan
+        // animasyonlar bu yardımcıyla çalışır; sekme gizliyse animasyon atlanır ve sonuç hemen uygulanır.
+        const pendingGameFrames = new Map();
+        function requestGameFrame(callback) {
+            if (document.hidden) {
+                Promise.resolve().then(() => callback(Infinity));
+                return;
+            }
+            const frameId = requestAnimationFrame(now => {
+                pendingGameFrames.delete(frameId);
+                callback(now);
+            });
+            pendingGameFrames.set(frameId, callback);
+        }
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) {
+                // Sekme gizliyken biriken uçan simgeleri topluca oynatma
+                flyingParticles = [];
+                return;
+            }
+            const frames = Array.from(pendingGameFrames.entries());
+            pendingGameFrames.clear();
+            frames.forEach(([frameId, callback]) => {
+                cancelAnimationFrame(frameId);
+                callback(Infinity);
+            });
+        });
 
         function isOncePerGameCardUsed(cardId) {
             if (!cardId) return false;
@@ -2480,6 +2522,7 @@
             const faces = ['⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
             const container = document.getElementById('initiative-results');
             let ticks = 0;
+            const rollStartedAt = performance.now();
             const iv = setInterval(() => {
                 container.innerHTML = packet.rolls.map((player, index) => {
                     const temp = diceAnimationFace(packet.seed, ticks, index);
@@ -2498,7 +2541,7 @@
                 }).join('');
                 ticks++;
                 playSFX('dice_tick', false);
-                if (ticks >= 11) {
+                if (ticks >= 11 || performance.now() - rollStartedAt >= 1100) {
                     clearInterval(iv);
                     playSFX('dice_done', false);
                     const rankedRolls = packet.rolls.slice().sort((a, b) => b.roll - a.roll);
@@ -3395,8 +3438,9 @@
                 return;
             }
 
-            // Sıra ilk oyuncuya geldiğinde Şans Hücresi %30 kontrolünü yap
-            if (activePlayerIndex === 0 && turnNumber > 1) {
+            // Turun ilk oyuncusunda Şans Hücresi %30 kontrolünü yap (0. oyuncu elenmiş/ayrılmış olabilir)
+            const firstActiveIndex = players.findIndex(item => !item.eliminated && item.connected !== false);
+            if (activePlayerIndex === firstActiveIndex && turnNumber > 1) {
                 checkAndRespawnChanceCells();
             }
 
@@ -3422,12 +3466,6 @@
                 addLog(`👻 <b>${p.name}</b> krallığının ${expiredGhostWalls} hayalet duvarı 2 turun sonunda buharlaşarak kayboldu!`);
             }
             grid.forEach(hex => {
-                if (hex.buildingOwner === p.id && hex.disabledIncomeTurns > 0) {
-                    hex.disabledIncomeTurns--;
-                    if (hex.disabledIncomeTurns === 0) {
-                        delete hex.disabledReason;
-                    }
-                }
                 if (hex.bridge && hex.bridge.ownerId === p.id) {
                     hex.bridge.turnsLeft = (hex.bridge.turnsLeft || 1) - 1;
                     if (hex.bridge.turnsLeft <= 0) {
@@ -3499,6 +3537,13 @@
                 p.wood += inc.wood;
                 p.iron += inc.iron;
             }
+            // Harap/grev süresi gelir hesaplandıktan SONRA azalır; yoksa 1 turluk ceza hiç uygulanmaz
+            grid.forEach(hex => {
+                if (hex.buildingOwner === p.id && hex.disabledIncomeTurns > 0) {
+                    hex.disabledIncomeTurns--;
+                    if (hex.disabledIncomeTurns === 0) delete hex.disabledReason;
+                }
+            });
 
             // "Fırtına öncesi sessizlik" hazırlık turu aktifse oyuncu bu tur hiçbir eylem yapmaz
             if (p.dormantTurnsLeft > 0) {
@@ -3754,7 +3799,7 @@
                 activeMultiplayerMovementRollId === packet.rollId) return;
             activeMultiplayerMovementRollId = packet.rollId;
             multiplayerDiceRequestPending = false;
-            const p = players.find(player => player.id === packet.playerId);
+            let p = players.find(player => player.id === packet.playerId);
             if (!p) {
                 activeMultiplayerMovementRollId = null;
                 return;
@@ -3831,7 +3876,10 @@
                 box2.classList.remove('opacity-45', 'scale-90', 'ring-4', 'ring-emerald-300');
                 isRollingDice = false;
                 activeMultiplayerMovementRollId = null;
-                if (multiplayerSession && p.peerId !== multiplayerPeerId) return;
+                // Animasyon sürerken yeni oyun durumu gelmiş olabilir; güncel oyuncu nesnesini kullan
+                p = players.find(player => player.id === packet.playerId);
+                if (!p || (multiplayerSession && p.peerId !== multiplayerPeerId)) return;
+                if (getActivePlayer()?.id !== p.id || gameState !== 'PHASE_3_MOVE' || p.hasRolledThisTurn) return;
                 if (useTwoDiceLowest) p.activeRollTwoLowestThisTurn = false;
                 if (notes.some(note => note.includes('Kolaysa Ebele'))) p.ebeleBonusMove = 0;
                 if (notes.some(note => note.includes('Karnı Tok Sırtı Pek'))) p.nextTurnBonusMove = 0;
@@ -3951,8 +3999,38 @@
             updateUI();
 
             let stepIndex = 0;
+            const armyIndex = player.armies.indexOf(army);
+
+            // Yürüyüş sürerken host'tan yeni oyun durumu gelirse aynı orduyu yeni nesneler üzerinde sürdür
+            let walkEpoch = multiplayerStateEpoch;
+            function rebindToLiveState() {
+                if (walkEpoch === multiplayerStateEpoch) return true;
+                walkEpoch = multiplayerStateEpoch;
+                const livePlayer = players.find(item => item.id === player.id);
+                if (!livePlayer) return false;
+                const liveArmy = livePlayer.armies[armyIndex];
+                if (!liveArmy || gameState !== 'PHASE_3_MOVE' || getActivePlayer() !== livePlayer) return false;
+                livePlayer.remainingAP = Math.max(0, livePlayer.remainingAP - totalCost);
+                const [liveQ, liveR] = pathKeys[stepIndex].split(',').map(Number);
+                liveArmy.q = liveQ;
+                liveArmy.r = liveR;
+                if (stepIndex > 0) {
+                    const [prevQ, prevR] = pathKeys[stepIndex - 1].split(',').map(Number);
+                    liveArmy.lastQ = prevQ;
+                    liveArmy.lastR = prevR;
+                }
+                player = livePlayer;
+                army = liveArmy;
+                return true;
+            }
 
             function runNextStep() {
+                if (!rebindToLiveState()) {
+                    isPawnAnimating = false;
+                    updateUI();
+                    drawMap();
+                    return;
+                }
                 if (stepIndex >= pathKeys.length - 1) {
                     delete army.renderX;
                     delete army.renderY;
@@ -3997,6 +4075,12 @@
                 const startTime = performance.now();
 
                 function interpolateStep(now) {
+                    if (!rebindToLiveState()) {
+                        isPawnAnimating = false;
+                        updateUI();
+                        drawMap();
+                        return;
+                    }
                     const t = Math.min(1, (now - startTime) / stepDuration);
                     // Yumuşak adım geçişi (Ease-in-out)
                     const ease = t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
@@ -4004,7 +4088,7 @@
                     army.renderY = startPx.y + (endPx.y - startPx.y) * ease;
 
                     if (t < 1) {
-                        requestAnimationFrame(interpolateStep);
+                        requestGameFrame(interpolateStep);
                     } else {
                         army.lastQ = fromHex.q;
                         army.lastR = fromHex.r;
@@ -4056,7 +4140,7 @@
                     }
                 }
 
-                requestAnimationFrame(interpolateStep);
+                requestGameFrame(interpolateStep);
             }
 
             runNextStep();
@@ -4072,6 +4156,7 @@
 
             const stepDuration = Math.max(100, Math.min(1000, packet.stepDuration || 210));
             let stepIndex = 0;
+            const walkEpoch = multiplayerStateEpoch;
             const runNextStep = () => {
                 if (stepIndex >= path.length - 1) {
                     delete army.renderX;
@@ -4087,12 +4172,18 @@
                 playSFX('step', false);
 
                 function interpolateStep(now) {
+                    // Yeni oyun durumu geldiyse kesin konum odur; izleme animasyonunu bırak
+                    if (walkEpoch !== multiplayerStateEpoch) {
+                        delete army.renderX;
+                        delete army.renderY;
+                        return;
+                    }
                     const t = Math.min(1, (now - startTime) / stepDuration);
                     const ease = t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
                     army.renderX = startPx.x + (endPx.x - startPx.x) * ease;
                     army.renderY = startPx.y + (endPx.y - startPx.y) * ease;
                     if (t < 1) {
-                        requestAnimationFrame(interpolateStep);
+                        requestGameFrame(interpolateStep);
                         return;
                     }
 
@@ -4105,7 +4196,7 @@
                     runNextStep();
                 }
 
-                requestAnimationFrame(interpolateStep);
+                requestGameFrame(interpolateStep);
             };
             runNextStep();
         }
@@ -4566,8 +4657,8 @@
         // 7. SAVAŞ MEKANİKLERİ VE KART DESTESİ (KURAL KİTAPÇIĞI BÖLÜM 5)
         // =========================================================================
         const BASE_COMBAT_DECK = [
-            { id: 'KILL_DEFENDER', name: '⚔️ Savunanı Öldür', desc: 'Savunan unsur (Bina, Ordu, Duvar veya Şehir) yok olur! (Son orduysa en yakın şehre kaçar).' },
-            { id: 'KILL_ATTACKER', name: '💀 Saldıranı Öldür', desc: 'Saldıran ordu yok olur! (Son orduysa en yakın şehre ışınlanır ve 1 tur eylemsiz kalır).' },
+            { id: 'KILL_DEFENDER', name: '⚔️ Savunanı Öldür', desc: 'Savunan unsur (Bina, Ordu, Duvar veya Şehir) yok olur! (Son orduysa Ana Şehrine kaçar).' },
+            { id: 'KILL_ATTACKER', name: '💀 Saldıranı Öldür', desc: 'Saldıran ordu yok olur! (Son orduysa Ana Şehrine ışınlanır ve 1 tur eylemsiz kalır).' },
             { id: 'REPEL_ATTACKER', name: '🛡️ Saldıranı Geri Püskürt', desc: 'Saldıran ordu geldiği yönde 2 hücre geriye çekilir ve 1 tur hareket edemez.' },
             { id: 'DRAW_1', name: '⚖️ Berabere', desc: 'Kazanan veya kaybeden olmaz, savaş biter.' },
             { id: 'DRAW_2', name: '⚖️ Berabere', desc: 'Kazanan veya kaybeden olmaz, savaş biter.' },
@@ -4576,6 +4667,20 @@
         ];
         const ARENA_COMBAT_DECK = ['KILL_ATTACKER', 'KILL_DEFENDER', 'DRAW_1']
             .map(cardId => BASE_COMBAT_DECK.find(card => card.id === cardId));
+
+        // Elenen veya odadan ayrılan oyuncu savaşta karar veremez
+        function isCombatPlayerAbsent(player) {
+            return !!player && (player.eliminated || (multiplayerSession && player.connected === false));
+        }
+
+        // Savunan yokken deste otomatik karıştırılıp kapatılır; yoksa savaş sonsuza dek savunanı bekler
+        function skipAbsentDefenderShuffle() {
+            if (!currentCombat || currentCombat.phase !== 'PREVIEW_OPEN' || !isCombatPlayerAbsent(currentCombat.defender)) return;
+            currentCombat.deck.sort(() => Math.random() - 0.5);
+            currentCombat.phase = 'FACE_DOWN';
+            document.getElementById('combat-subtitle').textContent =
+                `🔀 ${currentCombat.defender.name} oyunda olmadığı için deste otomatik karıştırıldı. ${currentCombat.attacker.name} kart çeksin.`;
+        }
 
         function triggerCombat(attacker, armyIndex, targetObj, targetType, defenderId, isOpportunityRedraw = false) {
             if (!isOpportunityRedraw && attacker && hasTradeNonAggressionPact(attacker.id, defenderId)) {
@@ -4642,6 +4747,7 @@
             document.getElementById('combat-opportunity-btn').classList.add('hidden');
             document.getElementById('combat-close-btn').classList.add('hidden');
 
+            skipAbsentDefenderShuffle();
             renderCombatCardsGrid();
             updateCombatRoleControls();
             modal.classList.remove('hidden');
@@ -4658,6 +4764,7 @@
                     return currentCombat.attacker;
                 }
                 if (!currentCombat.lifesaverResolved && card.id === 'KILL_DEFENDER' &&
+                    !isCombatPlayerAbsent(currentCombat.defender) &&
                     currentCombat.defender.heldCards?.some(held => held.id === 'pos_50_lifesaver_combat_shield')) {
                     return currentCombat.defender;
                 }
@@ -4920,7 +5027,7 @@
                 if (attacker.heldCards.some(c => c.id === 'pos_50_lifesaver_combat_shield')) {
                     endangeredPlayer = attacker;
                 }
-            } else if (card.id === 'KILL_DEFENDER' && defender && defender.heldCards) {
+            } else if (card.id === 'KILL_DEFENDER' && defender && defender.heldCards && !isCombatPlayerAbsent(defender)) {
                 if (defender.heldCards.some(c => c.id === 'pos_50_lifesaver_combat_shield')) {
                     endangeredPlayer = defender;
                 }
@@ -5005,6 +5112,26 @@
             );
         }
 
+        // Geldiği hücreye, ardından aynı yönde yol açıksa 1 hücre daha geri çekilir (toplam 2 hücre)
+        function retreatArmyTwoCells(owner, army) {
+            const fromQ = army.q, fromR = army.r;
+            const backQ = army.lastQ ?? fromQ, backR = army.lastR ?? fromR;
+            army.q = backQ;
+            army.r = backR;
+            const dir = HEX_DIRS.findIndex(d => d.q === backQ - fromQ && d.r === backR - fromR);
+            if (dir === -1) return;
+            const next = getNeighborCoord(backQ, backR, dir);
+            const nextHex = grid.get(getHexKey(next.q, next.r));
+            if (!nextHex || (TERRAIN_INFO[nextHex.type].cost === Infinity && !nextHex.bridge)) return;
+            const wall = walls.get(getCanonicalEdgeKey(backQ, backR, dir));
+            if (wall && wall.ownerId !== owner.id && !(wall.passableTurns > 0)) return;
+            if (players.some(pl => !pl.eliminated && pl.armies.some(a => a !== army && a.q === next.q && a.r === next.r))) return;
+            army.lastQ = backQ;
+            army.lastR = backR;
+            army.q = next.q;
+            army.r = next.r;
+        }
+
         function applyCombatCardOutcome(card) {
             const { attacker, armyIndex, targetObj, targetType, defender } = currentCombat;
             const attArmy = attacker.armies[armyIndex];
@@ -5019,6 +5146,20 @@
                     targetObj.poi = 'Kale';
                     targetObj.isCapital = false;
                     targetObj.buildingOwner = attacker.id;
+                    targetObj.disabledIncomeTurns = 0;
+                    delete targetObj.disabledReason;
+                    // Elenen krallığın kalan binaları sahipsiz kalır (satın alınabilir); yoksa haritada sonsuza dek kilitli kalırlar
+                    grid.forEach(hex => {
+                        if (hex.buildingOwner === defender.id) {
+                            hex.buildingOwner = null;
+                            hex.disabledIncomeTurns = 0;
+                            delete hex.disabledReason;
+                        }
+                        if (hex.bridge && hex.bridge.ownerId === defender.id) delete hex.bridge;
+                    });
+                    Array.from(walls.entries()).forEach(([key, wall]) => {
+                        if (wall.isGhost && wall.ownerId === defender.id) walls.delete(key);
+                    });
                     addLog(`👑 <b>${attacker.name}</b>, <b>${defender.name}</b> Ana Şehrini fethetti! ${defender.name} elendi!`);
                 } else if (targetType === 'ARMY') {
                     const defArmyIdx = defender.armies.findIndex(a => a.q === targetObj.q && a.r === targetObj.r);
@@ -5059,11 +5200,10 @@
             }
             else if (card.id === 'REPEL_ATTACKER') {
                 if (attArmy) {
-                    attArmy.q = attArmy.lastQ ?? attArmy.q;
-                    attArmy.r = attArmy.lastR ?? attArmy.r;
+                    retreatArmyTwoCells(attacker, attArmy);
                     attArmy.frozenTurns = 1;
                     attArmy.skipFreezeDecrementThisTurn = true;
-                    addLog(`🛡️ <b>${attacker.name}</b> ordusu geri püskürtüldü ve 1 tur donduruldu!`);
+                    addLog(`🛡️ <b>${attacker.name}</b> ordusu geldiği yöne geri püskürtüldü ve 1 tur donduruldu!`);
                 }
             }
             else if (card.id === 'RAVAGE') {
@@ -5075,11 +5215,17 @@
                     if (defArmy) defArmy.frozenTurns = 1;
                     addLog(`🔥 <b>${defender.name}</b> ordusu harap edildi ve 1 tur donduruldu!`);
                 } else {
-                    targetObj.disabledIncomeTurns = 1;
-                    const stolenGold = Math.min(defender.gold, 2);
-                    defender.gold -= stolenGold;
-                    attacker.gold += stolenGold;
-                    addLog(`🔥 <b>${defender.name}</b> binası harap edildi! ${stolenGold} Altın ganimet alındı ve 1 tur gelir üretmeyecek.`);
+                    targetObj.disabledIncomeTurns = Math.max(targetObj.disabledIncomeTurns || 0, 1);
+                    const yieldInfo = {
+                        'Şehir': { res: 'gold', amount: 2, icon: '🪙 Altın' },
+                        'Kale': { res: 'gold', amount: targetObj.isSafeZone ? 6 : 3, icon: '🪙 Altın' },
+                        'Maden': { res: 'iron', amount: targetObj.isSafeZone ? 2 : 1, icon: '⛏️ Demir' },
+                        'Oduncu': { res: 'wood', amount: targetObj.isSafeZone ? 2 : 1, icon: '🪵 Odun' }
+                    }[targetObj.poi] || { res: 'gold', amount: 1, icon: '🪙 Altın' };
+                    const stolen = Math.min(defender[yieldInfo.res], yieldInfo.amount * 2);
+                    defender[yieldInfo.res] -= stolen;
+                    attacker[yieldInfo.res] += stolen;
+                    addLog(`🔥 <b>${defender.name}</b> binası harap edildi! 2 turluk gelir olarak <b>${stolen} ${yieldInfo.icon}</b> ganimet alındı ve 1 tur gelir üretmeyecek.`);
                 }
             }
             else {
@@ -5175,7 +5321,7 @@
                 });
 
                 if (t < 1) {
-                    requestAnimationFrame(stepToHost);
+                    requestGameFrame(stepToHost);
                 } else {
                     // 2. Aşama: Şehirde şenlik efekti ve her misafirden +2 Altın kesesinin ev sahibine uçması
                     playSFX('trade');
@@ -5205,7 +5351,7 @@
                                 g.army.renderY = fromY + (g.origPx.y - fromY) * easeB;
                             });
                             if (tb < 1) {
-                                requestAnimationFrame(stepBackHome);
+                                requestGameFrame(stepBackHome);
                             } else {
                                 guests.forEach(g => {
                                     delete g.army.renderX;
@@ -5214,12 +5360,12 @@
                                 if (onComplete) onComplete();
                             }
                         }
-                        requestAnimationFrame(stepBackHome);
+                        requestGameFrame(stepBackHome);
                     }, 950);
                 }
             }
 
-            requestAnimationFrame(stepToHost);
+            requestGameFrame(stepToHost);
         }
 
         const CHANCE_CARDS_DB = [
@@ -9494,14 +9640,14 @@
             }
 
             if (packet.action === 'SELECT_OPPONENT') {
-                const defender = players.find(item => item.id === packet.defenderId && !item.eliminated);
+                const defender = players.find(item => item.id === packet.defenderId && !item.eliminated && item.connected !== false);
                 if (arena.stage !== 'SELECT_OPPONENT' || actor.id !== arena.challengerId ||
                     !defender || defender.id === actor.id) {
                     reject('Bu rakip şu anda seçilemiyor.');
                     return;
                 }
                 arena.defenderId = defender.id;
-                arena.playerIds = players.filter(item => !item.eliminated).map(item => item.id);
+                arena.playerIds = players.filter(item => !item.eliminated && item.connected !== false).map(item => item.id);
                 arena.bets = {};
                 arena.stage = 'BETTING';
             } else if (packet.action === 'BET') {
@@ -9749,7 +9895,7 @@
             }).join('');
 
             if (arena.stage === 'SELECT_OPPONENT') {
-                const rivals = players.filter(item => !item.eliminated && item.id !== arena.challengerId);
+                const rivals = players.filter(item => !item.eliminated && item.connected !== false && item.id !== arena.challengerId);
                 stage.innerHTML = `<div class="arena-multiplayer-controls bg-slate-900/95 border border-amber-500/40 rounded-xl p-3.5 text-left space-y-3">
                     <div class="text-xs font-bold text-amber-300 text-center uppercase tracking-wider">🏟️ AŞAMA 1/4: ${esc(challenger?.name)} Rakibini Seçiyor</div>
                     <div class="text-[11px] text-slate-300 text-center">Seçilen rakip Arena oyununu belirleyecek; tüm krallıklar savaşçılardan birine bahis yatıracak!</div>
@@ -10003,6 +10149,10 @@
         // "39. Arenaya" kartı için Çok Aşamalı Bahis ve 4 Farklı Arena Oyunu (Taş-Kağıt-Makas, Yazı-Tura, Savaş Kartı Seçme, Zar Atma) Motoru
         function renderArenaInteractive(player, armyIndex, finishCallback) {
             if (multiplayerSession) {
+                if (!multiplayerArena && !players.some(item => !item.eliminated && item.connected !== false && item.id !== player.id)) {
+                    finishCallback('🏟️ Arenaya çıkacak bağlı bir rakip krallık bulunamadı.');
+                    return;
+                }
                 if (!multiplayerArena) {
                     multiplayerArena = {
                         sessionId: `${multiplayerPeerId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -10828,7 +10978,7 @@
                 army.renderY = startPx.y + (endPx.y - startPx.y) * ease;
 
                 if (t < 1) {
-                    requestAnimationFrame(stepTeleport);
+                    requestGameFrame(stepTeleport);
                 } else {
                     delete army.renderX;
                     delete army.renderY;
@@ -10865,7 +11015,7 @@
                 }
             }
 
-            requestAnimationFrame(stepTeleport);
+            requestGameFrame(stepTeleport);
         }
 
         function cancelAmbushTeleport(playerId) {
@@ -12513,7 +12663,7 @@
             const select = document.getElementById('trade-target-player');
             select.innerHTML = '';
             players.forEach(other => {
-                if (other.id !== p.id && !other.eliminated) {
+                if (other.id !== p.id && !other.eliminated && !(multiplayerSession && other.connected === false)) {
                     const pact = getTradeNonAggressionPact(p.id, other.id);
                     select.innerHTML += `<option value="${other.id}">${other.name} (🪙${other.gold} 🪵${other.wood} ⛏️${other.iron})${pact ? ` 🕊️Pakt (${pact.turnsRemaining || 1}T)` : ''}</option>`;
                 }
@@ -13379,6 +13529,26 @@
                 }
             }
             window.location.replace(new URL('index.html', window.location.href).toString());
+        }
+
+        // Sayfa yenileme de bağlantıyı koparır; oyuncuya geri dönmesi için kısa süre tanı
+        const MULTIPLAYER_DEPARTURE_GRACE_MS = 8000;
+        const multiplayerPendingDepartures = new Map();
+
+        function scheduleHostPlayerDeparture(peerId) {
+            if (!multiplayerIsHost || !peerId || multiplayerPendingDepartures.has(peerId)) return;
+            multiplayerPendingDepartures.set(peerId, setTimeout(() => {
+                multiplayerPendingDepartures.delete(peerId);
+                const reconnected = Array.from(multiplayerConnectionPlayers.entries()).some(([connectionPeer, mappedPeerId]) =>
+                    mappedPeerId === peerId && multiplayerHostConnections.get(connectionPeer)?.open);
+                if (!reconnected && !multiplayerLeavingRoom) handleHostMultiplayerPlayerDeparture(peerId);
+            }, MULTIPLAYER_DEPARTURE_GRACE_MS));
+        }
+
+        function cancelHostPlayerDeparture(peerId) {
+            if (!multiplayerPendingDepartures.has(peerId)) return;
+            clearTimeout(multiplayerPendingDepartures.get(peerId));
+            multiplayerPendingDepartures.delete(peerId);
         }
 
         function handleHostMultiplayerPlayerDeparture(peerId) {
@@ -16711,7 +16881,9 @@
                 activeChanceContext: activeChanceContext ? {
                     playerId: activeChanceContext.player.id,
                     armyIndex: activeChanceContext.armyIndex,
-                    currentCardIndex: activeChanceContext.currentCardIndex
+                    currentCardIndex: activeChanceContext.currentCardIndex,
+                    fromInventory: !!activeChanceContext.fromInventory,
+                    fateSnapshot: activeChanceContext.fateSnapshot || null
                 } : null,
                 multiplayerArena,
                 multiplayerHodriDuel,
@@ -16757,7 +16929,9 @@
                     };
                 }).filter(Boolean)
             };
-            return JSON.parse(JSON.stringify(snapshot));
+            // Geçici çizim konumları (renderX/renderY) diğer sekmelere taşınmamalı; piyon haritada asılı kalır
+            return JSON.parse(JSON.stringify(snapshot, (key, value) =>
+                (key === 'renderX' || key === 'renderY') ? undefined : value));
         }
 
         function multiplayerSnapshotStorageKey() {
@@ -16777,6 +16951,61 @@
             } catch (error) {
                 console.error('Multiplayer game state could not be saved for reload.', error);
                 setMultiplayerNotice('Oyun durumu yenileme için kaydedilemedi.', 'rose');
+            }
+        }
+
+        // Host sayfayı yenilerse zamanlayıcıyla ilerleyen düello/arena/pusu aşamaları yarıda kalmasın
+        function resumeHostTimedStages() {
+            const arena = multiplayerArena;
+            if (arena) {
+                const resolvers = {
+                    RPS_ANIMATING: resolveMultiplayerArenaRps,
+                    COIN_ANIMATING: resolveMultiplayerArenaCoin,
+                    CARDS_REVEAL: resolveMultiplayerArenaCards,
+                    DICE_REVEAL: resolveMultiplayerArenaDice
+                };
+                if (resolvers[arena.stage]) {
+                    scheduleMultiplayerArenaTimer(arena, () => resolvers[arena.stage](arena), 1250);
+                } else if (arena.stage === 'CHOOSE_ACTION' && arena.game === 'DICE' && Object.keys(arena.rolls).length === 1) {
+                    scheduleMultiplayerArenaTimer(arena, () => {
+                        if (arena.stage !== 'CHOOSE_ACTION') return;
+                        const missingId = arena.rolls[arena.challengerId] ? arena.defenderId : arena.challengerId;
+                        arena.rolls[missingId] = { value: 1 + Math.floor(Math.random() * 6), automatic: true };
+                        arena.nextRollerId = null;
+                        beginMultiplayerArenaDiceReveal(arena);
+                        broadcastMultiplayerArenaState();
+                    }, 5000);
+                }
+            }
+            const duel = multiplayerHodriDuel;
+            if (duel && duel.stage !== 'RESULT') {
+                const rolledIds = Object.keys(duel.rolls);
+                if (duel.stage === 'REVEAL') {
+                    scheduleMultiplayerHodriDuelTimer(duel, () => resolveMultiplayerHodriDuel(duel), 1100);
+                } else if (rolledIds.length === 1) {
+                    scheduleMultiplayerHodriDuelTimer(duel, () => {
+                        const missingId = duel.rolls[duel.challengerId] ? duel.rivalId : duel.challengerId;
+                        duel.rolls[missingId] = { value: 1 + Math.floor(Math.random() * 6), automatic: true };
+                        duel.stage = 'REVEAL';
+                        broadcastMultiplayerHodriDuelState();
+                        scheduleMultiplayerHodriDuelTimer(duel, () => resolveMultiplayerHodriDuel(duel), 1100);
+                    }, 5000);
+                }
+            }
+            const ambush = activeCaravanAmbush;
+            if (ambush && ambush.stage === 'ROLLING' && Object.keys(ambush.rolls).length > 0) {
+                clearCaravanAmbushTimer();
+                caravanAmbushTimer = setTimeout(() => {
+                    if (activeCaravanAmbush !== ambush || ambush.stage !== 'ROLLING') return;
+                    [ambush.partyAId, ambush.partyBId].forEach(pid => {
+                        if (ambush.shipments[pid]?.needsRoll && !ambush.rolls[pid]) {
+                            ambush.rolls[pid] = { value: 1 + Math.floor(Math.random() * 6), automatic: true };
+                        }
+                    });
+                    resolveCaravanAmbush();
+                    multiplayerVersion++;
+                    broadcastMultiplayerPacket({ type: 'GAME_STATE', version: multiplayerVersion, snapshot: captureMultiplayerSnapshot() });
+                }, 10000);
             }
         }
 
@@ -16809,23 +17038,116 @@
                     resolveActiveLateJoinVote(true);
                 }, remainingMs);
             }
+            resumeHostTimedStages();
+            if (multiplayerChannel) multiplayerChannel.postMessage({ type: 'HOST_READY', sender: multiplayerPeerId });
             setMultiplayerNotice('Oyun durumu ve Arena rolünüz geri yüklendi.', 'emerald');
+        }
+
+        // Açık kart/hamle fonksiyonları oyuncu ve hücre nesnelerini elinde tutar; nesneleri değiştirmek yerine yerinde güncelle
+        function mergeSnapshotObject(target, source) {
+            Object.keys(target).forEach(key => {
+                if (!Object.prototype.hasOwnProperty.call(source, key)) delete target[key];
+            });
+            return Object.assign(target, source);
+        }
+
+        function mergeSnapshotPlayers(incoming) {
+            return incoming.map(next => {
+                const current = players.find(item => item.id === next.id);
+                if (!current) return next;
+                const currentArmies = current.armies || [];
+                const armies = (next.armies || []).map((army, index) =>
+                    currentArmies[index] ? mergeSnapshotObject(currentArmies[index], army) : army);
+                mergeSnapshotObject(current, next);
+                current.armies = armies;
+                return current;
+            });
+        }
+
+        function mergeSnapshotMap(currentMap, entries) {
+            return new Map(entries.map(([key, value]) => [
+                key,
+                currentMap.has(key) ? mergeSnapshotObject(currentMap.get(key), value) : value
+            ]));
+        }
+
+        // Kartı çeken oyuncunun açık kart penceresi host'taki izleyici görünümüyle ezilmesin.
+        // Dönüş: true ise pencere korunur, gelen HTML uygulanmaz.
+        function preserveLocalChanceModal(modalSnapshot, previousContext) {
+            const owner = activeChanceContext?.player;
+            if (!owner || owner.peerId !== multiplayerPeerId || !previousContext ||
+                activeChanceContext.currentCardIndex === undefined ||
+                previousContext.playerId !== owner.id ||
+                previousContext.currentCardIndex !== activeChanceContext.currentCardIndex) return false;
+            const incoming = document.createElement('template');
+            incoming.innerHTML = modalSnapshot.innerHTML || '';
+            const incomingOutcome = incoming.content.getElementById('chance-card-outcome');
+            const localOutcome = document.getElementById('chance-card-outcome');
+            // Düello/arena gibi host'ta biten kartların sonucunu al
+            if (incomingOutcome && !incomingOutcome.classList.contains('hidden') &&
+                incomingOutcome.textContent.trim() && localOutcome.classList.contains('hidden')) {
+                startStagedChanceCardReveal(true);
+                localOutcome.textContent = incomingOutcome.textContent;
+                localOutcome.classList.remove('hidden');
+                document.getElementById('chance-keep-btn').classList.add('hidden');
+                document.getElementById('chance-continue-btn').classList.remove('hidden');
+            }
+            return true;
+        }
+
+        // Sayfa yenilendiğinde kartın düğmeleri çalışmaz; tamamlanmamış kartı sahibinde yeniden kur
+        function rebuildLocalChanceCard(previousContext) {
+            const context = activeChanceContext;
+            if (!context || context.player?.peerId !== multiplayerPeerId) return;
+            const resultView = document.getElementById('chance-result-view');
+            if (context.currentCardIndex === undefined) {
+                clearChanceRevealTimers();
+                document.getElementById('chance-center-mystery-card')?.classList.remove('chance-flip-out');
+                return;
+            }
+            if (previousContext && previousContext.playerId === context.player.id &&
+                previousContext.currentCardIndex === context.currentCardIndex) return;
+            const outcome = document.getElementById('chance-card-outcome');
+            if (!resultView.classList.contains('hidden') && !outcome.classList.contains('hidden') && outcome.textContent.trim()) {
+                startStagedChanceCardReveal(true);
+                document.getElementById('chance-keep-btn').classList.add('hidden');
+                document.getElementById('chance-continue-btn').classList.remove('hidden');
+                return;
+            }
+            const { fateSnapshot, fromInventory, currentCardIndex } = context;
+            document.getElementById('chance-modal').classList.remove('hidden');
+            selectAndExecuteChanceCard(currentCardIndex, !!fromInventory);
+            if (activeChanceContext === context && fateSnapshot) context.fateSnapshot = fateSnapshot;
         }
 
         function applyMultiplayerSnapshot(snapshot, options = {}) {
             if (!snapshot || !Array.isArray(snapshot.players) || !Array.isArray(snapshot.grid)) return;
+            const previousChanceContext = activeChanceContext && players.length ? {
+                playerId: activeChanceContext.player.id,
+                currentCardIndex: activeChanceContext.currentCardIndex
+            } : null;
+            multiplayerStateEpoch++;
             const prevPlacementKey = lateJoinPlacement ? `${lateJoinPlacement.peerId}:${lateJoinPlacement.stage}` : null;
             multiplayerSuppressSync = true;
             try {
                 mapRadius = snapshot.mapRadius;
                 hexSize = snapshot.hexSize;
-                grid = new Map(snapshot.grid);
-                walls = new Map(snapshot.walls || []);
+                grid = mergeSnapshotMap(grid, snapshot.grid);
+                walls = mergeSnapshotMap(walls, snapshot.walls || []);
                 riverPaths = (snapshot.riverPathKeys || []).map(path =>
                     path.map(key => grid.get(key)).filter(Boolean)
                 );
                 initialChanceCount = snapshot.initialChanceCount;
-                players = snapshot.players;
+                // Bağlantı bilgisinin sahibi host'tur; oyuncudan gelen hamle bunu geri almasın
+                const hostConnectedFlags = options.preserveHostLateJoinMeta
+                    ? new Map(players.map(item => [item.id, item.connected]))
+                    : null;
+                players = mergeSnapshotPlayers(snapshot.players);
+                if (hostConnectedFlags) {
+                    players.forEach(item => {
+                        if (hostConnectedFlags.get(item.id) !== undefined) item.connected = hostConnectedFlags.get(item.id);
+                    });
+                }
                 if (!options.preserveHostLateJoinMeta) {
                     if (Array.isArray(snapshot.multiplayerRoster) && snapshot.multiplayerRoster.length > 0) {
                         multiplayerRoster = snapshot.multiplayerRoster;
@@ -16925,7 +17247,8 @@
                     const element = document.getElementById(modal.id);
                     if (!element) return;
                     element.className = modal.className;
-                    if (modal.id === 'chance-modal' && modal.maskedSecret) return;
+                    if (modal.id === 'chance-modal' &&
+                        (modal.maskedSecret || preserveLocalChanceModal(modal, previousChanceContext))) return;
                     element.innerHTML = modal.innerHTML;
                     Array.from(element.querySelectorAll('input, select, textarea')).forEach((control, index) => {
                         const state = modal.controls[index];
@@ -16972,10 +17295,27 @@
                 } else if (!activeChanceContext) {
                     lastRemoteRevealedChanceKey = null;
                 }
+                if (!multiplayerArena && !multiplayerHodriDuel) rebuildLocalChanceCard(previousChanceContext);
                 if (multiplayerHodriDuel) renderMultiplayerHodriDuel();
             } finally {
                 multiplayerSuppressSync = false;
             }
+        }
+
+        // Yalnızca günlük satırı ekler; oyun sürümünü artırmadığı için sıradaki oyuncunun hamlesini bozmaz
+        function appendSyncedLogEntry(html) {
+            const previousSuppress = multiplayerSuppressSync;
+            multiplayerSuppressSync = true;
+            try {
+                addLog(html);
+            } finally {
+                multiplayerSuppressSync = previousSuppress;
+            }
+        }
+
+        function broadcastMultiplayerLogEntry(html) {
+            appendSyncedLogEntry(html);
+            broadcastMultiplayerPacket({ type: 'GAME_LOG_ENTRY', html });
         }
 
         function scheduleMultiplayerSync() {
@@ -16983,6 +17323,12 @@
             if (multiplayerSyncTimer) clearTimeout(multiplayerSyncTimer);
             multiplayerSyncTimer = setTimeout(() => {
                 multiplayerSyncTimer = null;
+                // Piyon yürürken yarım durum gönderme; yürüyüş bitince yeniden eşitlenir
+                if (isPawnAnimating) return;
+                if (!multiplayerIsHost && multiplayerAwaitingCommit) {
+                    multiplayerSyncDeferred = true;
+                    return;
+                }
                 if (!multiplayerCanAct() && !multiplayerActionAuthorized) return;
                 let snapshot;
                 try {
@@ -16998,16 +17344,32 @@
                     setTimeout(() => tryStartQueuedLateJoinPlacement(), 150);
                 } else {
                     multiplayerAwaitingCommit = true;
-                    sendMultiplayerPacket({
+                    multiplayerPendingProposal = {
                         type: 'GAME_STATE_PROPOSAL',
                         peerId: multiplayerPeerId,
+                        proposalId: `${multiplayerPeerId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
                         baseVersion: multiplayerVersion,
                         snapshot
-                    });
+                    };
+                    startMultiplayerCommitWatchdog();
+                    sendMultiplayerPacket({ ...multiplayerPendingProposal });
                     setMultiplayerNotice('Hamle doğrulanıyor…', 'amber');
                 }
                 multiplayerActionAuthorized = false;
             }, 120);
+        }
+
+        // Onay paketi kaybolursa oyuncu "Hamle onaylanıyor" ekranında kilitli kalmasın: aynı hamleyi yeniden gönder
+        function startMultiplayerCommitWatchdog() {
+            if (multiplayerCommitWatchdog) clearInterval(multiplayerCommitWatchdog);
+            multiplayerCommitWatchdog = setInterval(() => {
+                if (!multiplayerAwaitingCommit) {
+                    clearInterval(multiplayerCommitWatchdog);
+                    multiplayerCommitWatchdog = null;
+                    return;
+                }
+                if (multiplayerPendingProposal) sendMultiplayerPacket({ ...multiplayerPendingProposal });
+            }, 5000);
         }
 
         function broadcastMultiplayerPacket(packet, excludedPeerId = null) {
@@ -17208,7 +17570,7 @@
             if (packet.type === 'TRADE_INVITE') {
                 const activePlayer = players[activePlayerIndex];
                 const invitedPeerId = packet.targetPeerId || packet.toPeerId;
-                const target = players.find(player => player.peerId === invitedPeerId && !player.eliminated);
+                const target = players.find(player => player.peerId === invitedPeerId && !player.eliminated && player.connected !== false);
                 if (!activePlayer || activePlayer.peerId !== authenticatedPeerId || !target ||
                     target.peerId === authenticatedPeerId || multiplayerHostTradeSession) {
                     sendTradeMessageToPeer(authenticatedPeerId, {
@@ -17669,6 +18031,7 @@
             const raw = packet.profile;
             if (!raw || typeof raw.peerId !== 'string' || !raw.peerId.trim()) return;
             const peerId = raw.peerId.trim().slice(0, 64);
+            cancelHostPlayerDeparture(peerId);
 
             if (connection) {
                 multiplayerConnectionPlayers.set(connection.peer, peerId);
@@ -17683,14 +18046,10 @@
                 existingRoster.connected = true;
                 if (existingPlayer && existingPlayer.connected === false) {
                     existingPlayer.connected = true;
-                    addLog(`🔌 <b>${escapeLateJoinHtml(existingPlayer.name)}</b> yeniden oyuna bağlandı.`);
-                    multiplayerVersion++;
-                    broadcastMultiplayerPacket({
-                        type: 'GAME_STATE',
-                        version: multiplayerVersion,
-                        snapshot: captureMultiplayerSnapshot()
-                    });
-                } else if (players.length > 0) {
+                    broadcastMultiplayerPacket({ type: 'PLAYER_REJOINED', peerId });
+                    broadcastMultiplayerLogEntry(`🔌 <b>${escapeLateJoinHtml(existingPlayer.name)}</b> yeniden oyuna bağlandı.`);
+                }
+                if (players.length > 0) {
                     sendDirectOrBroadcastToPeer({
                         type: 'GAME_STATE',
                         toPeerId: peerId,
@@ -17743,7 +18102,7 @@
                 ...multiplayerRoster.map(p => p.color),
                 ...players.map(p => p.color)
             ];
-            const cleanName = String(raw.name || 'Gezgin Lord').trim().slice(0, 22) || 'Gezgin Lord';
+            const cleanName = cleanPlayerName(raw.name, 'Gezgin Lord');
             const assignedColor = resolveUniquePlayerColor(raw.color, usedColors);
             const candidate = {
                 peerId,
@@ -17788,13 +18147,7 @@
                     ? 'Oyun sona erdiği için'
                     : 'Haritada boş şehir kurma noktası kalmadığı için';
                 if (players.length > 0 && gameState !== 'PREVIEW') {
-                    addLog(`👁️ <b>${escapeLateJoinHtml(cleanName)}</b> odaya katıldı. ${reason} <b>İzleyici</b> olarak oyunu izliyor.`);
-                    multiplayerVersion++;
-                    broadcastMultiplayerPacket({
-                        type: 'GAME_STATE',
-                        version: multiplayerVersion,
-                        snapshot: captureMultiplayerSnapshot()
-                    });
+                    broadcastMultiplayerLogEntry(`👁️ <b>${escapeLateJoinHtml(cleanName)}</b> odaya katıldı. ${reason} <b>İzleyici</b> olarak oyunu izliyor.`);
                 }
                 publishLateJoinState(`👁️ ${cleanName} izleyici olarak katıldı (${reason.toLowerCase()}).`, 'amber');
             }
@@ -17813,13 +18166,7 @@
             if (sparePlots <= 0 || voters.length === 0 || isMultiplayerGameFinished()) {
                 specRec.status = 'SPECTATING';
                 if (players.length > 0 && gameState !== 'PREVIEW') {
-                    addLog(`👁️ <b>${escapeLateJoinHtml(candidate.name)}</b> için boş şehir yeri kalmadığından <b>İzleyici</b> olarak devam ediyor.`);
-                    multiplayerVersion++;
-                    broadcastMultiplayerPacket({
-                        type: 'GAME_STATE',
-                        version: multiplayerVersion,
-                        snapshot: captureMultiplayerSnapshot()
-                    });
+                    broadcastMultiplayerLogEntry(`👁️ <b>${escapeLateJoinHtml(candidate.name)}</b> için boş şehir yeri kalmadığından <b>İzleyici</b> olarak devam ediyor.`);
                 }
                 publishLateJoinState(`👁️ ${candidate.name} için boş şehir yeri kalmadı; izleyici olarak devam ediyor.`, 'amber');
                 startNextLateJoinVoteIfIdle();
@@ -17845,13 +18192,7 @@
 
             playSFX('turn_start', false);
             if (players.length > 0 && gameState !== 'PREVIEW') {
-                addLog(`🗳️ <b>${escapeLateJoinHtml(candidate.name)}</b> oyuna sonradan katıldı! Haritada <b>${sparePlots} boş şehir kurma yeri</b> var — şehir kurması için çoğunluk oylaması açıldı.`);
-                multiplayerVersion++;
-                broadcastMultiplayerPacket({
-                    type: 'GAME_STATE',
-                    version: multiplayerVersion,
-                    snapshot: captureMultiplayerSnapshot()
-                });
+                broadcastMultiplayerLogEntry(`🗳️ <b>${escapeLateJoinHtml(candidate.name)}</b> oyuna sonradan katıldı! Haritada <b>${sparePlots} boş şehir kurma yeri</b> var — şehir kurması için çoğunluk oylaması açıldı.`);
             }
             publishLateJoinState(`🗳️ Oylama: ${candidate.name} şehir kurup oyuna katılsın mı?`, 'amber');
         }
@@ -17867,13 +18208,7 @@
             const specRec = cand ? multiplayerSpectators.find(s => s.peerId === cand.peerId) : null;
             if (specRec && specRec.status === 'PENDING_VOTE') specRec.status = 'SPECTATING';
             if (players.length > 0 && gameState !== 'PREVIEW' && reasonMessage) {
-                addLog(`🗳️ ${escapeLateJoinHtml(reasonMessage)}`);
-                multiplayerVersion++;
-                broadcastMultiplayerPacket({
-                    type: 'GAME_STATE',
-                    version: multiplayerVersion,
-                    snapshot: captureMultiplayerSnapshot()
-                });
+                broadcastMultiplayerLogEntry(`🗳️ ${escapeLateJoinHtml(reasonMessage)}`);
             }
             publishLateJoinState(reasonMessage || 'Katılım oylaması iptal edildi.', 'amber');
             setTimeout(() => startNextLateJoinVoteIfIdle(), 200);
@@ -18024,13 +18359,7 @@
                     rejectMsg = `Oylama sonucu (${yesCount} Evet - ${noCount} Hayır${timedOut ? ', süre doldu' : ''}): ${candidate.name} İzleyici olarak oyunu izleyecek.`;
                 }
                 if (players.length > 0 && gameState !== 'PREVIEW') {
-                    addLog(`👁️ <b>${escapeLateJoinHtml(rejectMsg)}</b>`);
-                    multiplayerVersion++;
-                    broadcastMultiplayerPacket({
-                        type: 'GAME_STATE',
-                        version: multiplayerVersion,
-                        snapshot: captureMultiplayerSnapshot()
-                    });
+                    broadcastMultiplayerLogEntry(`👁️ <b>${escapeLateJoinHtml(rejectMsg)}</b>`);
                 }
                 publishLateJoinState(`👁️ ${rejectMsg}`, 'amber');
             }
@@ -18069,13 +18398,7 @@
             if (availablePlots.length === 0 || players.length >= PLAYER_PALETTE.length) {
                 multiplayerSpectators[specIdx].status = 'SPECTATING';
                 const msg = `Haritada boş şehir kurma noktası kalmadığı için ${candidate.name} İzleyici olarak devam ediyor.`;
-                addLog(`👁️ ${escapeLateJoinHtml(msg)}`);
-                multiplayerVersion++;
-                broadcastMultiplayerPacket({
-                    type: 'GAME_STATE',
-                    version: multiplayerVersion,
-                    snapshot: captureMultiplayerSnapshot()
-                });
+                broadcastMultiplayerLogEntry(`👁️ ${escapeLateJoinHtml(msg)}`);
                 publishLateJoinState(`👁️ ${msg}`, 'amber');
                 tryStartQueuedLateJoinPlacement();
                 return;
@@ -18276,6 +18599,25 @@
             if (packet.msgId && multiplayerSeenMessages.has(packet.msgId)) return;
             if (packet.msgId) multiplayerSeenMessages.add(packet.msgId);
 
+            if (!multiplayerIsHost && packet.type === 'PAGE_CLOSING_HOST') {
+                setMultiplayerNotice('Oda sahibinin sayfası kapandı veya yenileniyor; bekleniyor…', 'amber');
+                clearTimeout(multiplayerHostGoneTimer);
+                multiplayerHostGoneTimer = setTimeout(() => {
+                    multiplayerHostGoneTimer = null;
+                    setMultiplayerNotice('Oda sahibi geri dönmedi. Oyun, sahibi aynı sekmeyi yeniden açana dek duraklar.', 'rose');
+                }, 15000);
+                return;
+            }
+            if (!multiplayerIsHost && multiplayerHostGoneTimer) {
+                clearTimeout(multiplayerHostGoneTimer);
+                multiplayerHostGoneTimer = null;
+            }
+            if (!multiplayerIsHost && packet.type === 'HOST_READY') {
+                setMultiplayerNotice('Oda sahibi geri döndü.', 'emerald');
+                if (multiplayerPendingProposal) sendMultiplayerPacket({ ...multiplayerPendingProposal });
+                else sendMultiplayerPacket({ type: 'GAME_JOIN', peerId: multiplayerPeerId });
+                return;
+            }
             if (!multiplayerIsHost && packet.type === 'ROOM_CLOSED') {
                 setMultiplayerNotice('Oda sahibi oyundan ayrıldı; ana menüye dönülüyor.', 'rose');
                 returnToMainMenu();
@@ -18284,6 +18626,8 @@
             if (!multiplayerIsHost &&
                 (packet.type === 'PLAYER_LEFT' || packet.type === 'PLAYER_REJOINED')) {
                 const rosterPlayer = multiplayerRoster.find(player => player.peerId === packet.peerId);
+                const gamePlayer = players.find(player => player.peerId === packet.peerId);
+                if (gamePlayer && packet.type === 'PLAYER_REJOINED') gamePlayer.connected = true;
                 if (rosterPlayer) {
                     rosterPlayer.connected = packet.type === 'PLAYER_REJOINED';
                     setMultiplayerNotice(
@@ -18391,9 +18735,17 @@
                     broadcastMultiplayerPacket(chatPacket);
                     return;
                 }
+                if (packet.type === 'PAGE_CLOSING') {
+                    if (multiplayerRoster.some(player => player.peerId === packet.peerId) ||
+                        multiplayerSpectators.some(spec => spec.peerId === packet.peerId)) {
+                        scheduleHostPlayerDeparture(packet.peerId);
+                    }
+                    return;
+                }
                 if (packet.type === 'GAME_JOIN') {
                     const rosterPlayer = multiplayerRoster.find(player => player.peerId === packet.peerId);
                     if (!rosterPlayer) return;
+                    cancelHostPlayerDeparture(packet.peerId);
                     if (connection) {
                         multiplayerConnectionPlayers.set(connection.peer, packet.peerId);
                         multiplayerHostConnections.set(connection.peer, connection);
@@ -18403,13 +18755,9 @@
                         gamePlayer.connected = true;
                         const rejoinedPlayer = multiplayerRoster.find(player => player.peerId === packet.peerId);
                         if (rejoinedPlayer) rejoinedPlayer.connected = true;
-                        addLog(`🔌 <b>${gamePlayer.name}</b> yeniden oyuna bağlandı.`);
-                        multiplayerVersion++;
-                        broadcastMultiplayerPacket({
-                            type: 'GAME_STATE',
-                            version: multiplayerVersion,
-                            snapshot: captureMultiplayerSnapshot()
-                        });
+                        broadcastMultiplayerPacket({ type: 'PLAYER_REJOINED', peerId: packet.peerId });
+                        broadcastMultiplayerLogEntry(`🔌 <b>${escapeLateJoinHtml(gamePlayer.name)}</b> yeniden oyuna bağlandı.`);
+                        updateUI();
                     } else {
                         const rejoinedPlayer = multiplayerRoster.find(player => player.peerId === packet.peerId);
                         if (rejoinedPlayer?.connected === false) {
@@ -18445,6 +18793,20 @@
                     const authenticatedPeerId = connection
                         ? multiplayerConnectionPlayers.get(connection.peer)
                         : packet.peerId;
+                    if (packet.proposalId && multiplayerLastAppliedProposal?.proposalId === packet.proposalId &&
+                        authenticatedPeerId === packet.peerId) {
+                        // Hamle zaten uygulandı, onayı kaybolmuş: yeniden onayla
+                        const repeatedAck = {
+                            type: 'GAME_STATE_ACK',
+                            sender: multiplayerPeerId,
+                            toPeerId: packet.peerId,
+                            proposalId: packet.proposalId,
+                            version: multiplayerLastAppliedProposal.version
+                        };
+                        if (connection) connection.send(repeatedAck);
+                        else if (multiplayerChannel) multiplayerChannel.postMessage(repeatedAck);
+                        return;
+                    }
                     if (!actingPlayer || actingPlayer.peerId !== packet.peerId ||
                         authenticatedPeerId !== packet.peerId ||
                         packet.baseVersion !== multiplayerVersion) {
@@ -18452,6 +18814,8 @@
                             const currentState = {
                                 type: 'GAME_STATE',
                                 sender: multiplayerPeerId,
+                                toPeerId: packet.peerId,
+                                rejectedProposalId: packet.proposalId || null,
                                 version: multiplayerVersion,
                                 snapshot: captureMultiplayerSnapshot()
                             };
@@ -18466,8 +18830,10 @@
                         type: 'GAME_STATE_ACK',
                         sender: multiplayerPeerId,
                         toPeerId: packet.peerId,
+                        proposalId: packet.proposalId || null,
                         version: multiplayerVersion
                     };
+                    multiplayerLastAppliedProposal = { proposalId: packet.proposalId, version: multiplayerVersion };
                     if (connection) connection.send(acknowledgement);
                     else if (multiplayerChannel) multiplayerChannel.postMessage(acknowledgement);
                     broadcastMultiplayerPacket({
@@ -18477,14 +18843,6 @@
                     }, packet.peerId);
                     setTimeout(() => tryStartQueuedLateJoinPlacement(), 150);
                     return;
-                }
-                if (packet.type === 'GAME_STATE_REQUEST' && connection && players.length) {
-                    connection.send({
-                        type: 'GAME_STATE',
-                        sender: multiplayerPeerId,
-                        version: multiplayerVersion,
-                        snapshot: captureMultiplayerSnapshot()
-                    });
                 }
                 return;
             }
@@ -18508,6 +18866,10 @@
                 setMultiplayerNotice(String(packet.message || 'Kervan pususu hamlesi reddedildi.'), 'rose');
                 return;
             }
+            if (packet.type === 'GAME_LOG_ENTRY') {
+                if (players.length) appendSyncedLogEntry(String(packet.html || ''));
+                return;
+            }
             if (packet.type === 'LATE_JOIN_STATE') {
                 applyLateJoinStatePacket(packet);
                 return;
@@ -18519,6 +18881,7 @@
                     multiplayerLateJoinRetryTimer = null;
                 }
                 applyMultiplayerMapPreview(packet.preview);
+                setMultiplayerNotice('Odaya bağlandın • Host haritayı hazırlıyor.', 'emerald');
                 return;
             }
             if (packet.type === 'INITIATIVE_DICE_START') {
@@ -18561,9 +18924,11 @@
 
             if (packet.type === 'GAME_STATE_ACK') {
                 if (packet.version < multiplayerVersion) return;
+                if (packet.proposalId && packet.proposalId !== multiplayerPendingProposal?.proposalId) return;
                 if (packet.version === multiplayerVersion && players.length > 0 && !multiplayerAwaitingCommit) return;
                 multiplayerVersion = packet.version;
                 multiplayerAwaitingCommit = false;
+                multiplayerPendingProposal = null;
                 multiplayerSuppressSync = true;
                 try {
                     updateUI();
@@ -18571,6 +18936,11 @@
                     multiplayerSuppressSync = false;
                 }
                 setMultiplayerNotice('Hamle oda tarafından onaylandı.', 'emerald');
+                if (multiplayerSyncDeferred) {
+                    multiplayerSyncDeferred = false;
+                    multiplayerActionAuthorized = true;
+                    scheduleMultiplayerSync();
+                }
                 return;
             }
 
@@ -18581,9 +18951,14 @@
                     multiplayerLateJoinRetryTimer = null;
                 }
                 if (packet.version < multiplayerVersion) return;
-                if (packet.version === multiplayerVersion && players.length > 0 && !multiplayerAwaitingCommit) return;
+                // Aynı sürüm yalnızca bekleyen hamlemiz reddedildiyse uygulanır; aksi hâlde yerel ilerleme silinir
+                if (packet.version === multiplayerVersion && players.length > 0 &&
+                    !(multiplayerAwaitingCommit && packet.rejectedProposalId &&
+                        packet.rejectedProposalId === multiplayerPendingProposal?.proposalId)) return;
                 multiplayerVersion = packet.version;
                 multiplayerAwaitingCommit = false;
+                multiplayerPendingProposal = null;
+                multiplayerSyncDeferred = false;
                 applyMultiplayerSnapshot(packet.snapshot);
                 const activePlayer = players[activePlayerIndex];
                 if (multiplayerTradeResultNotice) {
@@ -18779,11 +19154,24 @@
                 return;
             }
             if (!Array.isArray(multiplayerRoster)) multiplayerRoster = [];
+            multiplayerRoster.forEach(player => { player.name = cleanPlayerName(player.name, 'Hükümdar'); });
             setMultiplayerSetupAccess();
 
             if ('BroadcastChannel' in window) {
                 multiplayerChannel = new BroadcastChannel(`wod_full_game_${multiplayerRoomCode}`);
                 multiplayerChannel.onmessage = event => handleMultiplayerPacket(event.data);
+                // Sekme kapanınca yerel kanalda bağlantı kopma olayı oluşmaz; kendimiz haber veriyoruz
+                window.addEventListener('pagehide', () => {
+                    if (multiplayerLeavingRoom || !multiplayerChannel) return;
+                    multiplayerChannel.postMessage({
+                        type: multiplayerIsHost ? 'PAGE_CLOSING_HOST' : 'PAGE_CLOSING',
+                        sender: multiplayerPeerId,
+                        peerId: multiplayerPeerId
+                    });
+                });
+                window.addEventListener('pageshow', event => {
+                    if (event.persisted) window.location.reload();
+                });
             }
             document.addEventListener('click', event => {
                 if (event.target === canvas || event.target instanceof Element && event.target.closest('#canvas-container')) return;
@@ -18862,7 +19250,7 @@
                             mappedPeerId === peerId && multiplayerHostConnections.get(connectionPeer)?.open
                         );
                         if (!multiplayerLeavingRoom && peerId && !stillConnected) {
-                            handleHostMultiplayerPlayerDeparture(peerId);
+                            scheduleHostPlayerDeparture(peerId);
                         }
                     });
                 });

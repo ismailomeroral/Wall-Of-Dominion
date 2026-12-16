@@ -5,11 +5,18 @@
 
   var STARTING_CASH = 1500;
   var STARTING_BANK = 1500;
+  // Later seats get extra bank money to offset the first mover's head start on plots
+  var SEAT_START_BONUS = 100;
   var BANK_INTEREST_RATE = 0.05;
+  // Without a cap the interest compounds every lap and rich players can never go bankrupt
+  var BANK_INTEREST_MAX = 200;
   var START_PASS_BONUS = 500;
   var START_LAND_BONUS = 1000;
   var SALE_REFUND_RATE = 0.6;
   var INSPECTION_FINE = 200;
+  var CUSTOMER_RUSH_RATE = 0.1;
+  var CUSTOMER_RUSH_MIN = 150;
+  var CUSTOMER_RUSH_MAX = 500;
   var KAFE_BONUS_PER_SHOP = 0.25;
   var MONOPOLY_BONUS = 0.5;
   var MAX_ACTIVE_LOANS = 1;
@@ -286,6 +293,7 @@
       principal: 500,
       installments: 4,
       interestRate: 0.2,
+      firstLoanInterestFree: true,
       minProperties: 0,
       description: 'Hızlı nakit desteği. 4 taksitte ödenir.'
     },
@@ -538,11 +546,16 @@
   CM.BoardData = {
     STARTING_CASH: STARTING_CASH,
     STARTING_BANK: STARTING_BANK,
+    SEAT_START_BONUS: SEAT_START_BONUS,
     BANK_INTEREST_RATE: BANK_INTEREST_RATE,
+    BANK_INTEREST_MAX: BANK_INTEREST_MAX,
     START_PASS_BONUS: START_PASS_BONUS,
     START_LAND_BONUS: START_LAND_BONUS,
     SALE_REFUND_RATE: SALE_REFUND_RATE,
     INSPECTION_FINE: INSPECTION_FINE,
+    CUSTOMER_RUSH_RATE: CUSTOMER_RUSH_RATE,
+    CUSTOMER_RUSH_MIN: CUSTOMER_RUSH_MIN,
+    CUSTOMER_RUSH_MAX: CUSTOMER_RUSH_MAX,
     KAFE_BONUS_PER_SHOP: KAFE_BONUS_PER_SHOP,
     MONOPOLY_BONUS: MONOPOLY_BONUS,
     MAX_ACTIVE_LOANS: MAX_ACTIVE_LOANS,

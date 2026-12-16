@@ -881,6 +881,11 @@
         state.roomCode = roomCode;
         renderOnlineRoster();
       },
+      onKicked: function () {
+        leaveOnlineRoom(false);
+        setStatus('Oda kurucusu seni odadan çıkardı.', true);
+        showToast('Oda kurucusu seni odadan çıkardı.', 'error');
+      },
       onStartGame: function (matchConfig) {
         launchGameTransition(matchConfig, false, true);
       },

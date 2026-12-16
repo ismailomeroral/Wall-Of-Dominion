@@ -1188,11 +1188,18 @@
     if (needLayout) { this.view = view; this.layout(view); }
   };
 
+  // Süren animasyonları bırak (arka plandaki sekme): sahne bir sonraki sync ile doğru duruma gelir
+  Scene.prototype.abort = function () {
+    this.epoch = (this.epoch || 0) + 1;
+    this.flying = []; this.tokens = [];
+    this.seats.forEach(function (s) { s.reach = null; });
+    this.hiddenDiscard = null; this.hiddenMeldTiles = null;
+  };
   Scene.prototype.runEvents = function (events, newView) {
-    var self = this;
+    var self = this, ep = this.epoch;
     this.prepare(newView);
     var chain = Promise.resolve();
-    events.forEach(function (e) { chain = chain.then(function () { return self.runEvent(e, newView); }); });
+    events.forEach(function (e) { chain = chain.then(function () { return self.epoch === ep ? self.runEvent(e, newView) : null; }); });
     return chain;
   };
 

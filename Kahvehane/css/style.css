@@ -93,7 +93,9 @@ input:focus { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(225,180,74,.
 .mode-card .gold { width: 100%; }
 .row { display: flex; gap: 8px; align-items: center; }
 .row > * { flex: 1; }
-.join-row { margin-top: 10px; }
+.join-row { margin-top: 10px; flex-wrap: wrap; }
+.join-row input { flex: 1 1 100%; }
+.join-row button { flex: 1 1 0; white-space: nowrap; }
 .join-row input { text-transform: uppercase; letter-spacing: .2em; font-weight: 800; text-align: center; }
 .select-label { display: flex; flex-direction: column; font-size: 11px; color: var(--muted); font-weight: 700; gap: 4px; }
 select { background: rgba(0,0,0,.35); color: var(--cream); border: 1px solid rgba(225,180,74,.3); border-radius: 10px; padding: 9px 10px; font-weight: 700; font-size: 14px; }
@@ -208,6 +210,11 @@ select { background: rgba(0,0,0,.35); color: var(--cream); border: 1px solid rgb
   .back-link { margin-left: 0; }
   .status { top: 56px; max-width: 92vw; font-size: 13px; }
   .hud-brand { display: none; }
+  /* düğmeler tek satırda kalsın: alta kayan çıkış düğmesi durum çubuğunun altında kalıyordu */
+  .hud-top { gap: 6px; padding: 10px 8px; }
+  .hud-left { flex: 0 1 auto; min-width: 0; flex-wrap: nowrap; gap: 4px; overflow: hidden; }
+  .hud-left .chip { padding: 4px 7px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hud-right { flex: none; flex-wrap: nowrap; gap: 4px; }
   .icon-btn { width: 34px; height: 34px; font-size: 15px; }
   .actions button { padding: 9px 12px; font-size: 13px; }
   .room-code { font-size: 34px; }

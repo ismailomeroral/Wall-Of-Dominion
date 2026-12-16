@@ -441,6 +441,7 @@
         ];
 
         let myPeerId = 'p_' + Math.random().toString(36).substring(2, 9);
+        let joinRejected = false;
         let myName = 'Kızıl Aslan';
         let myColor = BANNER_COLORS[0].hex;
         let currentRoomCode = null;
@@ -466,12 +467,17 @@
         const WOD_ACTIVE_PROFILE_KEY = 'wod_active_profile_v2';
         const WOD_SAVED_PROFILES_KEY = 'wod_saved_profiles_v2';
 
+        // Adlar arayüze HTML olarak yazıldığından etiket karakterlerini baştan ayıkla
+        function cleanPlayerName(value, fallback = '') {
+            return String(value ?? '').replace(/[<>&"`]/g, '').replace(/'/g, '’').trim().slice(0, 22) || fallback;
+        }
+
         function loadActiveLocalProfile() {
             try {
                 const raw = JSON.parse(localStorage.getItem(WOD_ACTIVE_PROFILE_KEY) || 'null');
                 if (!raw || typeof raw !== 'object') return null;
                 return {
-                    name: String(raw.name || '').trim().slice(0, 22),
+                    name: cleanPlayerName(raw.name),
                     color: typeof raw.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.color) ? raw.color : BANNER_COLORS[0].hex,
                     avatar: sanitizeAvatar(raw.avatar, 0)
                 };
@@ -493,8 +499,8 @@
                 const arr = JSON.parse(localStorage.getItem(WOD_SAVED_PROFILES_KEY) || '[]');
                 if (!Array.isArray(arr)) return [];
                 return arr.map((item, idx) => ({
-                    id: String(item?.id || `prof_${idx}`),
-                    name: String(item?.name || 'Hükümdar').trim().slice(0, 22) || 'Hükümdar',
+                    id: String(item?.id || `prof_${idx}`).replace(/[^\w-]/g, ''),
+                    name: cleanPlayerName(item?.name, 'Hükümdar'),
                     color: typeof item?.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(item.color) ? item.color : BANNER_COLORS[0].hex,
                     avatar: sanitizeAvatar(item?.avatar, idx)
                 }));
@@ -502,7 +508,7 @@
         }
 
         function saveNamedLocalProfile(name, color, avatar) {
-            const cleanName = String(name || '').trim().slice(0, 22) || 'Hükümdar';
+            const cleanName = cleanPlayerName(name, 'Hükümdar');
             const cleanColor = /^#[0-9a-fA-F]{6}$/.test(String(color || '')) ? color : BANNER_COLORS[0].hex;
             const cleanAvatar = sanitizeAvatar(avatar, 0);
             const list = loadSavedLocalProfiles();
@@ -662,6 +668,8 @@
                 const defaultColorIdx = autoRoom ? (Math.floor(Math.random() * (BANNER_COLORS.length - 1)) + 1) : 0;
                 myColor = BANNER_COLORS[defaultColorIdx].hex;
                 myName = `${BANNER_COLORS[defaultColorIdx].name} #${rndSuffix}`;
+                // Davet bağlantısıyla gelen her sekme aynı varsayılan avatarla görünmesin
+                if (autoRoom) myAvatar = randomizeAvatar();
             }
             document.getElementById('input-player-name').value = myName;
 
@@ -727,7 +735,7 @@
         // 2. ODA KURMA (HOST) VE ODAYA KATILMA (CLIENT)
         // =========================================================================
         function createMultiplayerRoom() {
-            myName = document.getElementById('input-player-name').value.trim() || 'Kızıl Aslan';
+            myName = cleanPlayerName(document.getElementById('input-player-name').value, 'Kızıl Aslan');
             currentRoomCode = String(Math.floor(1000 + Math.random() * 9000));
             isHost = true;
             hasEnteredPlayingScreen = false;
@@ -773,7 +781,7 @@
                 alert('Lütfen 4 haneli Oda Kodunu girin!');
                 return;
             }
-            myName = document.getElementById('input-player-name').value.trim() || 'Safir Kartal';
+            myName = cleanPlayerName(document.getElementById('input-player-name').value, 'Safir Kartal');
             currentRoomCode = code;
             isHost = false;
             hasEnteredPlayingScreen = false;
@@ -809,6 +817,7 @@
 
             setNetStatus(`#${code} Odasına Bağlanılıyor (Lobi / Devam Eden Oyun)...`, 'amber');
             lateJoinRedirected = false;
+            joinRejected = false;
             clientLobbyConnOpened = false;
             setupLocalBroadcastChannel(currentRoomCode);
             setupPeerJSClient(currentRoomCode);
@@ -839,6 +848,9 @@
                     joinRetryInterval = null;
                 } else {
                     retryTicks++;
+                    if (retryTicks === 12) {
+                        setNetStatus(`#${code} odası bulunamadı; kodu ve oda sahibinin sekmesinin açık olduğunu kontrol edin (aranıyor…)`, 'rose');
+                    }
                     sendJoinReq();
                     if (retryTicks % 3 === 0 && peerInstance && peerInstance.open && !peerInstance.destroyed &&
                         !(clientToHostConn && clientToHostConn.open) && !(clientToLiveConn && clientToLiveConn.open)) {
@@ -1072,7 +1084,7 @@
             if (isHost) {
                 if (packet.type === 'JOIN_REQUEST') {
                     const pInfo = packet.player;
-                    if (!pInfo || typeof pInfo.peerId !== 'string') return;
+                    if (!pInfo || typeof pInfo.peerId !== 'string' || !/^[\w-]{1,64}$/.test(pInfo.peerId)) return;
                     if (roomState.status === 'FULL_GAME') {
                         const redirectPkt = {
                             type: 'LATE_JOIN_REDIRECT',
@@ -1092,13 +1104,19 @@
                     if (!existing && roomState.players.length < 6) {
                         const usedColors = roomState.players.map(x => x.color);
                         let assignedColor = pInfo.color;
-                        if (usedColors.includes(assignedColor)) {
+                        if (usedColors.includes(assignedColor) || !BANNER_COLORS.some(c => c.hex === assignedColor)) {
                             const freeC = BANNER_COLORS.find(c => !usedColors.includes(c.hex));
                             if (freeC) assignedColor = freeC.hex;
                         }
+                        // Aynı tarayıcıdaki sekmeler aynı kayıtlı adı taşır; karışmasın diye numarala
+                        const baseName = cleanPlayerName(pInfo.name, 'Hükümdar');
+                        let uniqueName = baseName;
+                        for (let n = 2; roomState.players.some(x => x.name === uniqueName); n++) {
+                            uniqueName = `${baseName.slice(0, 18)} (${n})`;
+                        }
                         roomState.players.push({
                             peerId: pInfo.peerId,
-                            name: pInfo.name,
+                            name: uniqueName,
                             color: assignedColor,
                             avatar: sanitizeAvatar(pInfo.avatar, roomState.players.length),
                             ready: false,
@@ -1111,9 +1129,16 @@
                             cityQ: 0,
                             cityR: 0
                         });
-                        const joinLog = `🎉 <b>${pInfo.name}</b> odaya katıldı!`;
+                        const joinLog = `🎉 <b>${uniqueName}</b> odaya katıldı!`;
                         appendLog(joinLog);
                         broadcastPacketFromHost({ type: 'SYSTEM_LOG', html: joinLog });
+                    } else if (!existing) {
+                        const fullPacket = { type: 'JOIN_REJECTED', toPeerId: pInfo.peerId, message: 'Oda dolu (en fazla 6 oyuncu).' };
+                        if (connection && connection.open) {
+                            try { connection.send(fullPacket); } catch (e) {}
+                        }
+                        broadcastPacketFromHost(fullPacket);
+                        return;
                     }
                     syncRoomStateToAll();
                     return;
@@ -1330,7 +1355,18 @@
                 launchLateJoinFullGame(packet);
                 return;
             }
+            if (packet.type === 'JOIN_REJECTED') {
+                if (isHost || packet.toPeerId !== myPeerId || joinRejected) return;
+                joinRejected = true;
+                if (joinRetryInterval) { clearInterval(joinRetryInterval); joinRetryInterval = null; }
+                const reason = String(packet.message || 'Odaya katılım reddedildi.');
+                setNetStatus(reason, 'rose');
+                appendLog(`⛔ ${escapeHTML(reason)}`);
+                return;
+            }
             if (packet.type === 'ROOM_STATE_SYNC') {
+                // Reddedilen sekme odanın parçası değildir
+                if (joinRejected) return;
                 setNetStatus(`🌐 Senkronize (#${currentRoomCode})`, 'emerald');
                 applyRoomStateUpdate(packet.state);
             }
@@ -1499,6 +1535,14 @@
             targetUrl.searchParams.set('room', currentRoomCode);
             window.open(targetUrl.href, '_blank');
         }
+
+        // Sekme kapanır/yenilenirse oyuncu lobide hayalet olarak kalmasın
+        window.addEventListener('pagehide', () => {
+            if (isLeavingRoom || !currentRoomCode || lateJoinRedirected) return;
+            isLeavingRoom = true;
+            if (isHost) broadcastPacketFromHost({ type: 'ROOM_CLOSED', peerId: myPeerId });
+            else sendPacketToHost({ type: 'LEAVE_REQUEST', peerId: myPeerId });
+        });
 
         function leaveRoom() {
             isLeavingRoom = true;
