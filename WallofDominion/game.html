@@ -735,7 +735,7 @@
     </div>
 
     <!-- 3. SAVAŞ KARTI ÇEKME MODALI -->
-    <div id="combat-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md">
+    <div id="combat-modal" class="hidden fixed inset-0 z-[55] flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md">
         <div class="glass-panel rounded-2xl p-6 max-w-3xl w-full text-center border border-red-500/40">
             <div class="inline-block px-3 py-0.5 rounded-full bg-red-500/20 border border-red-500/40 text-red-300 text-xs font-bold mb-2">⚔️ SAVAŞ MEKANİĞİ VE KART DESTESİ</div>
             <div id="combat-vs-avatars" class="flex items-center justify-center gap-3 mb-2"></div>
@@ -17108,7 +17108,8 @@
         // Sayfa yenilendiğinde kartın düğmeleri çalışmaz; tamamlanmamış kartı sahibinde yeniden kur
         function rebuildLocalChanceCard(previousContext) {
             const context = activeChanceContext;
-            if (!context || context.player?.peerId !== multiplayerPeerId) return;
+            if (!context || context.player?.peerId !== multiplayerPeerId ||
+                document.getElementById('chance-modal').classList.contains('hidden')) return;
             const resultView = document.getElementById('chance-result-view');
             if (context.currentCardIndex === undefined) {
                 clearChanceRevealTimers();
@@ -17257,9 +17258,9 @@
                 (snapshot.modals || []).forEach(modal => {
                     const element = document.getElementById(modal.id);
                     if (!element) return;
+                    if (modal.id === 'chance-modal' && preserveLocalChanceModal(modal, previousChanceContext)) return;
                     element.className = modal.className;
-                    if (modal.id === 'chance-modal' &&
-                        (modal.maskedSecret || preserveLocalChanceModal(modal, previousChanceContext))) return;
+                    if (modal.id === 'chance-modal' && modal.maskedSecret) return;
                     element.innerHTML = modal.innerHTML;
                     Array.from(element.querySelectorAll('input, select, textarea')).forEach((control, index) => {
                         const state = modal.controls[index];
@@ -17296,7 +17297,9 @@
                         focusCameraSmoothOnHex(availPlots[0].q, availPlots[0].r);
                     }
                 }
+                // Kart sahibi pencereyi kapatıp haritada hedef seçiyorsa izleyicilerde de açılmasın (savaş penceresini örter)
                 if (!multiplayerArena && activeChanceContext &&
+                    !document.getElementById('chance-modal').classList.contains('hidden') &&
                     activeChanceContext.player?.peerId !== multiplayerPeerId) {
                     showRemoteChanceCardReveal({
                         playerId: activeChanceContext.player.id,
