@@ -487,7 +487,7 @@
         function saveActiveLocalProfile(profile) {
             try {
                 localStorage.setItem(WOD_ACTIVE_PROFILE_KEY, JSON.stringify({
-                    name: String(profile?.name || '').trim().slice(0, 22),
+                    name: cleanPlayerName(profile?.name),
                     color: profile?.color || BANNER_COLORS[0].hex,
                     avatar: sanitizeAvatar(profile?.avatar, 0)
                 }));
@@ -719,6 +719,8 @@
         }
 
         function setNetStatus(text, tone = 'slate') {
+            // Oda dolu uyarısı, geç gelen bağlantı mesajlarıyla silinmesin
+            if (joinRejected && tone !== 'rose') return;
             const pill = document.getElementById('net-status-pill');
             if (!pill) return;
             const colors = {
@@ -1729,6 +1731,7 @@
         function applyRoomStateUpdate(newState) {
             if (!newState) return;
             roomState = newState;
+            (roomState.players || []).forEach(player => { player.name = cleanPlayerName(player.name, 'Hükümdar'); });
 
             if (roomState.status === 'LOBBY') {
                 hasEnteredPlayingScreen = false;

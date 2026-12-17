@@ -1375,7 +1375,7 @@
                 const raw = JSON.parse(localStorage.getItem(WOD_ACTIVE_PROFILE_KEY) || 'null');
                 if (!raw || typeof raw !== 'object') return null;
                 return {
-                    name: String(raw.name || '').trim().slice(0, 22),
+                    name: cleanPlayerName(raw.name),
                     color: typeof raw.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.color) ? raw.color : PLAYER_PALETTE[0].color,
                     avatar: sanitizeAvatar(raw.avatar, 0)
                 };
@@ -1385,7 +1385,7 @@
         function saveActiveLocalProfile(profile) {
             try {
                 localStorage.setItem(WOD_ACTIVE_PROFILE_KEY, JSON.stringify({
-                    name: String(profile?.name || '').trim().slice(0, 22),
+                    name: cleanPlayerName(profile?.name),
                     color: profile?.color || PLAYER_PALETTE[0].color,
                     avatar: sanitizeAvatar(profile?.avatar, 0)
                 }));
@@ -1397,8 +1397,8 @@
                 const arr = JSON.parse(localStorage.getItem(WOD_SAVED_PROFILES_KEY) || '[]');
                 if (!Array.isArray(arr)) return [];
                 return arr.map((item, idx) => ({
-                    id: String(item?.id || `prof_${idx}`),
-                    name: String(item?.name || 'Hükümdar').trim().slice(0, 22) || 'Hükümdar',
+                    id: String(item?.id || `prof_${idx}`).replace(/[^\w-]/g, ''),
+                    name: cleanPlayerName(item?.name, 'Hükümdar'),
                     color: typeof item?.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(item.color) ? item.color : PLAYER_PALETTE[0].color,
                     avatar: sanitizeAvatar(item?.avatar, idx)
                 }));
@@ -1406,7 +1406,7 @@
         }
 
         function saveNamedLocalProfile(name, color, avatar) {
-            const cleanName = String(name || '').trim().slice(0, 22) || 'Hükümdar';
+            const cleanName = cleanPlayerName(name, 'Hükümdar');
             const cleanColor = /^#[0-9a-fA-F]{6}$/.test(String(color || '')) ? color : PLAYER_PALETTE[0].color;
             const cleanAvatar = sanitizeAvatar(avatar, 0);
             const list = loadSavedLocalProfiles();
@@ -3182,7 +3182,8 @@
             subMode = null;
             selectedWallEdgeKey = null;
 
-            if (aborted && newcomer && !newcomer.cityKey) {
+            // Kurulum sırasını kaçırıp geri dönen oyuncu yine koparsa elenmez; döndüğünde hakkı sürer
+            if (aborted && newcomer && !newcomer.cityKey && !placement.returning) {
                 newcomer.eliminated = true;
             }
 
@@ -3252,12 +3253,11 @@
                     finishLateJoinPlacement(false);
                     return;
                 }
-                let nextPlayerIndex = activePlayerIndex + 1;
-                while (nextPlayerIndex < players.length &&
-                    (players[nextPlayerIndex].eliminated || players[nextPlayerIndex].connected === false)) {
-                    nextPlayerIndex++;
-                }
-                if (nextPlayerIndex < players.length) {
+                // Sıradaki şehirsiz oyuncu; kalmadıysa bağlantısı kopup kurulum bitmeden geri dönenler
+                const needsCity = player => !player.eliminated && player.connected !== false && !player.cityKey;
+                let nextPlayerIndex = players.findIndex((player, index) => index > activePlayerIndex && needsCity(player));
+                if (nextPlayerIndex === -1) nextPlayerIndex = players.findIndex(needsCity);
+                if (nextPlayerIndex !== -1) {
                     activePlayerIndex = nextPlayerIndex;
                     gameState = 'SETUP_CITY';
                     const nextP = getActivePlayer();
@@ -4360,7 +4360,11 @@
 
         function checkVictoryCondition() {
             if (lateJoinPlacement) return;
-            const alive = players.filter(p => !p.eliminated);
+            let alive = players.filter(p => !p.eliminated);
+            // Şehir kuramadan ayrılmış krallık fethedilemez; diğer rakipler elendiyse zaferi engellemesin
+            if (multiplayerSession && players.some(p => p.eliminated)) {
+                alive = alive.filter(p => p.cityKey || p.connected !== false);
+            }
             if (alive.length === 1 && players.length > 1) {
                 const winner = alive[0];
                 playSFX('victory');
@@ -13532,7 +13536,7 @@
         }
 
         // Sayfa yenileme de bağlantıyı koparır; oyuncuya geri dönmesi için kısa süre tanı
-        const MULTIPLAYER_DEPARTURE_GRACE_MS = 8000;
+        const MULTIPLAYER_DEPARTURE_GRACE_MS = 15000; // Bağlantı zaman aşımı + yeniden denemeden uzun olmalı
         const multiplayerPendingDepartures = new Map();
 
         function scheduleHostPlayerDeparture(peerId) {
@@ -13676,7 +13680,13 @@
                 finishLateJoinPlacement(true);
             } else if (gameState === 'SETUP_CITY' || gameState === 'SETUP_WALLS') {
                 if (players[activePlayerIndex]?.id === player.id) {
-                    if (gameState === 'SETUP_CITY') gameState = 'SETUP_WALLS';
+                    if (gameState === 'SETUP_CITY') {
+                        gameState = 'SETUP_WALLS';
+                    } else if (player.freeWallsLeft > 0) {
+                        // Yerleştiremediği başlangıç duvarları normal onaydaki gibi oduna çevrilir
+                        player.wood += player.freeWallsLeft;
+                        player.freeWallsLeft = 0;
+                    }
                     advanceSetupOrTurn();
                 }
             } else if (gameState !== 'PREVIEW' && players[activePlayerIndex]?.id === player.id) {
@@ -17143,6 +17153,7 @@
                     ? new Map(players.map(item => [item.id, item.connected]))
                     : null;
                 players = mergeSnapshotPlayers(snapshot.players);
+                players.forEach(item => { item.name = cleanPlayerName(item.name, 'Hükümdar'); });
                 if (hostConnectedFlags) {
                     players.forEach(item => {
                         if (hostConnectedFlags.get(item.id) !== undefined) item.connected = hostConnectedFlags.get(item.id);
@@ -17865,15 +17876,16 @@
             }
             const availablePlots = getAvailableCityFoundingPlots().length;
             if ((gameState === 'SETUP_CITY' || gameState === 'SETUP_WALLS') && !lateJoinPlacement) {
-                const needingCity = players.filter(p => !p.eliminated && p.connected !== false && !p.cityKey).length;
+                const needingCity = players.filter(p => !p.eliminated && !p.cityKey).length;
                 return Math.max(0, Math.min(
                     availablePlots - needingCity - queuedCount,
                     PLAYER_PALETTE.length - players.length - queuedCount
                 ));
             }
-            const placingNow = (lateJoinPlacement && lateJoinPlacement.stage === 'PLACE_CITY') ? 1 : 0;
+            // Şu an yerleşen ve şehrini kuramadan kopan oyuncuların noktası ayrılmış sayılır
+            const reservedPlots = players.filter(p => !p.eliminated && !p.cityKey).length;
             return Math.max(0, Math.min(
-                availablePlots - placingNow - queuedCount,
+                availablePlots - reservedPlots - queuedCount,
                 PLAYER_PALETTE.length - players.length - queuedCount
             ));
         }
@@ -18066,6 +18078,7 @@
                 if (wasDisconnected) {
                     publishLateJoinState(`${existingRoster.name} yeniden bağlandı.`, 'emerald');
                 }
+                setTimeout(() => tryStartQueuedLateJoinPlacement(), 150);
                 return;
             }
 
@@ -18382,8 +18395,73 @@
                 !gameState.startsWith('SETUP');
         }
 
+        // Araya giren oyuncuya şehir kurdurur; kesilen tur finishLateJoinPlacement ile kaldığı yerden sürer
+        function beginCityPlacementFor(player, options = {}) {
+            lateJoinPlacement = {
+                playerId: player.id,
+                peerId: player.peerId,
+                stage: 'PLACE_CITY',
+                returning: !!options.returning,
+                savedTurnState: {
+                    activePlayerIndex,
+                    gameState,
+                    subMode,
+                    selectedWallEdgeKey,
+                    selectedPawn,
+                    reachableHexes: Array.from(reachableHexes.entries()),
+                    attackableWallEdges: Array.from(attackableWallEdges.entries())
+                }
+            };
+            activePlayerIndex = players.indexOf(player);
+            gameState = 'SETUP_CITY';
+            subMode = null;
+            selectedWallEdgeKey = null;
+            selectedPawn = null;
+            reachableHexes.clear();
+            attackableWallEdges.clear();
+
+            addLog(options.log);
+            updateUI();
+            drawMap();
+            multiplayerVersion++;
+            broadcastMultiplayerPacket({
+                type: 'GAME_STATE',
+                version: multiplayerVersion,
+                snapshot: captureMultiplayerSnapshot()
+            });
+            publishLateJoinState(`🏰 ${player.name} Ana Şehrini kuruyor!`, 'emerald');
+        }
+
+        // Kurulum sırası bağlantısı kopukken geçen oyuncu geri döndüğünde şehrini kurabilsin
+        function startReturningPlayerPlacement() {
+            const homeless = players.find(p => !p.eliminated && p.connected !== false && p.peerId && !p.cityKey);
+            if (!homeless || !isSafeForLateJoinCityPlacement()) return false;
+            const safeName = escapeLateJoinHtml(homeless.name);
+            if (getAvailableCityFoundingPlots().length === 0) {
+                homeless.eliminated = true;
+                addLog(`👁️ <b>${safeName}</b> için haritada boş şehir noktası kalmadı; oyunu izleyerek sürdürecek.`);
+                checkVictoryCondition();
+                if (players[activePlayerIndex] === homeless) endTurn();
+                updateUI();
+                drawMap();
+                multiplayerVersion++;
+                broadcastMultiplayerPacket({
+                    type: 'GAME_STATE',
+                    version: multiplayerVersion,
+                    snapshot: captureMultiplayerSnapshot()
+                });
+                return true;
+            }
+            beginCityPlacementFor(homeless, {
+                returning: true,
+                log: `🏰 <b>${safeName}</b> geri döndü ve kaçırdığı kurulum sırasını kullanarak Ana Şehrini kuruyor!`
+            });
+            return true;
+        }
+
         function tryStartQueuedLateJoinPlacement() {
             if (!multiplayerSession || !multiplayerIsHost) return;
+            if (startReturningPlayerPlacement()) return;
             if (pendingLateJoinCityQueue.length === 0) return;
             if (!isSafeForLateJoinCityPlacement()) return;
 
@@ -18426,40 +18504,9 @@
                 connected: true
             });
 
-            const savedTurnState = {
-                activePlayerIndex,
-                gameState,
-                subMode,
-                selectedWallEdgeKey,
-                selectedPawn,
-                reachableHexes: Array.from(reachableHexes.entries()),
-                attackableWallEdges: Array.from(attackableWallEdges.entries())
-            };
-
-            lateJoinPlacement = {
-                playerId: newPlayer.id,
-                peerId: newPlayer.peerId,
-                stage: 'PLACE_CITY',
-                savedTurnState
-            };
-            activePlayerIndex = newPlayer.id;
-            gameState = 'SETUP_CITY';
-            subMode = null;
-            selectedWallEdgeKey = null;
-            selectedPawn = null;
-            reachableHexes.clear();
-            attackableWallEdges.clear();
-
-            addLog(`🏰 <b>${escapeLateJoinHtml(newPlayer.name)}</b> oyuna dahil oldu ve şimdi haritadaki boş noktalardan birine Ana Şehrini kuruyor!`);
-            updateUI();
-            drawMap();
-            multiplayerVersion++;
-            broadcastMultiplayerPacket({
-                type: 'GAME_STATE',
-                version: multiplayerVersion,
-                snapshot: captureMultiplayerSnapshot()
+            beginCityPlacementFor(newPlayer, {
+                log: `🏰 <b>${escapeLateJoinHtml(newPlayer.name)}</b> oyuna dahil oldu ve şimdi haritadaki boş noktalardan birine Ana Şehrini kuruyor!`
             });
-            publishLateJoinState(`🏰 ${newPlayer.name} yeni Ana Şehrini kuruyor!`, 'emerald');
         }
 
         function castLateJoinVote(approve) {
@@ -18738,6 +18785,14 @@
                 if (packet.type === 'PAGE_CLOSING') {
                     if (multiplayerRoster.some(player => player.peerId === packet.peerId) ||
                         multiplayerSpectators.some(spec => spec.peerId === packet.peerId)) {
+                        // Kapanan sayfanın WebRTC bağlantısı bir süre daha "açık" görünür; onu yeniden bağlanmış sayma
+                        Array.from(multiplayerConnectionPlayers.entries()).forEach(([connectionPeer, mappedPeerId]) => {
+                            if (mappedPeerId !== packet.peerId) return;
+                            const staleConnection = multiplayerHostConnections.get(connectionPeer);
+                            multiplayerConnectionPlayers.delete(connectionPeer);
+                            multiplayerHostConnections.delete(connectionPeer);
+                            try { staleConnection?.close(); } catch (e) {}
+                        });
                         scheduleHostPlayerDeparture(packet.peerId);
                     }
                     return;
@@ -18784,6 +18839,7 @@
                         else if (multiplayerChannel) multiplayerChannel.postMessage(statePacket);
                     }
                     setMultiplayerNotice(`${rosterPlayer.name} oyuna bağlandı.`, 'emerald');
+                    setTimeout(() => tryStartQueuedLateJoinPlacement(), 150);
                     return;
                 }
                 if (packet.type === 'GAME_STATE_PROPOSAL') {
@@ -18954,7 +19010,11 @@
                 // Aynı sürüm yalnızca bekleyen hamlemiz reddedildiyse uygulanır; aksi hâlde yerel ilerleme silinir
                 if (packet.version === multiplayerVersion && players.length > 0 &&
                     !(multiplayerAwaitingCommit && packet.rejectedProposalId &&
-                        packet.rejectedProposalId === multiplayerPendingProposal?.proposalId)) return;
+                        packet.rejectedProposalId === multiplayerPendingProposal?.proposalId)) {
+                    // Yeniden bağlandık ve durumumuz zaten güncel; "bağlanılıyor" yazısı asılı kalmasın
+                    if (!multiplayerAwaitingCommit) setMultiplayerNotice('Oda sahibine bağlısınız; oyun güncel.', 'emerald');
+                    return;
+                }
                 multiplayerVersion = packet.version;
                 multiplayerAwaitingCommit = false;
                 multiplayerPendingProposal = null;
@@ -18989,9 +19049,21 @@
             return `wod-game-${multiplayerRoomCode.toLowerCase()}${sessionSuffix}`;
         }
 
+        const MULTIPLAYER_CONNECT_TIMEOUT_MS = 8000;
+
+        // Eşleştirme sunucusuyla bağlantı koparsa yeni eş bağlantısı kurulamaz; kimliği koruyarak yeniden bağlan
+        function keepPeerSignalingAlive(peer) {
+            peer.on('disconnected', () => {
+                setTimeout(() => {
+                    if (multiplayerLeavingRoom || peer !== multiplayerPeer || peer.destroyed || !peer.disconnected) return;
+                    peer.reconnect();
+                }, 2000);
+            });
+        }
+
         function scheduleMultiplayerReconnect() {
             if (multiplayerReconnectTimer || !multiplayerPeer || !multiplayerPeer.open || multiplayerPeer.destroyed) return;
-            if (multiplayerClientConnection && multiplayerClientConnection.open) return;
+            if (multiplayerClientConnection) return; // Bağlı veya deneme sürüyor; deneme zaman aşımıyla sonlanır
             multiplayerReconnectAttempts++;
             if (multiplayerReconnectAttempts > 30) {
                 setMultiplayerNotice('Oda sahibi bağlantıyı kapattı veya erişilemiyor.', 'rose');
@@ -19019,7 +19091,15 @@
                 { reliable: true }
             );
             multiplayerClientConnection = connection;
+            // Host o anda sayfayı yeniliyorsa teklif yanıtsız kalır ve PeerJS hiçbir olay üretmez; denemeyi biz bitiririz
+            const connectTimeout = setTimeout(() => {
+                if (connection.open || multiplayerClientConnection !== connection) return;
+                multiplayerClientConnection = null;
+                connection.close();
+                scheduleMultiplayerReconnect();
+            }, MULTIPLAYER_CONNECT_TIMEOUT_MS);
             connection.on('open', () => {
+                clearTimeout(connectTimeout);
                 if (multiplayerReconnectTimer) clearTimeout(multiplayerReconnectTimer);
                 multiplayerReconnectTimer = null;
                 multiplayerReconnectAttempts = 0;
@@ -19124,7 +19204,7 @@
                         if (parsed && parsed.peerId === multiplayerPeerId) {
                             multiplayerLateJoinProfile = {
                                 peerId: multiplayerPeerId,
-                                name: String(parsed.name || 'Gezgin Lord').trim().slice(0, 22) || 'Gezgin Lord',
+                                name: cleanPlayerName(parsed.name, 'Gezgin Lord'),
                                 color: parsed.color || PLAYER_PALETTE[0].color,
                                 avatar: sanitizeAvatar(parsed.avatar, 1)
                             };
@@ -19235,31 +19315,47 @@
                     setMultiplayerNotice(`Yerel oda hazır (#${multiplayerRoomCode}) • Haritayı düzenleyip başlatabilirsiniz.`, 'emerald');
                     return;
                 }
-                multiplayerPeer = new Peer(getMultiplayerGameHostPeerId());
-                multiplayerPeer.on('open', () => {
-                    setMultiplayerNotice(`Oda hazır (#${multiplayerRoomCode}) • Haritayı düzenleyin ve hazır olduğunuzda başlatın.`, 'emerald');
-                    ensureHostSetupInitialized();
-                });
-                multiplayerPeer.on('connection', connection => {
-                    connection.on('data', data => handleMultiplayerPacket(data, connection));
-                    connection.on('close', () => {
-                        const peerId = multiplayerConnectionPlayers.get(connection.peer);
-                        multiplayerHostConnections.delete(connection.peer);
-                        multiplayerConnectionPlayers.delete(connection.peer);
-                        const stillConnected = Array.from(multiplayerConnectionPlayers.entries()).some(([connectionPeer, mappedPeerId]) =>
-                            mappedPeerId === peerId && multiplayerHostConnections.get(connectionPeer)?.open
-                        );
-                        if (!multiplayerLeavingRoom && peerId && !stillConnected) {
-                            scheduleHostPlayerDeparture(peerId);
-                        }
+                let hostPeerRetries = 0;
+                const startHostPeer = () => {
+                    const peer = new Peer(getMultiplayerGameHostPeerId());
+                    multiplayerPeer = peer;
+                    keepPeerSignalingAlive(peer);
+                    peer.on('open', () => {
+                        hostPeerRetries = 0;
+                        setMultiplayerNotice(`Oda hazır (#${multiplayerRoomCode}) • Haritayı düzenleyin ve hazır olduğunuzda başlatın.`, 'emerald');
+                        ensureHostSetupInitialized();
                     });
-                });
-                multiplayerPeer.on('error', error => {
-                    console.error('Multiplayer host connection error.', error);
-                    setMultiplayerNotice(error.type === 'unavailable-id'
-                        ? 'Bu oyunun bağlantı kodu başka bir oturumda kullanılıyor. Yeni oda kurup tekrar deneyin.'
-                        : 'Oda bağlantısında hata oluştu (yerel sekme kanalı aktif).', 'amber');
-                });
+                    peer.on('connection', connection => {
+                        connection.on('data', data => handleMultiplayerPacket(data, connection));
+                        connection.on('close', () => {
+                            const peerId = multiplayerConnectionPlayers.get(connection.peer);
+                            multiplayerHostConnections.delete(connection.peer);
+                            multiplayerConnectionPlayers.delete(connection.peer);
+                            const stillConnected = Array.from(multiplayerConnectionPlayers.entries()).some(([connectionPeer, mappedPeerId]) =>
+                                mappedPeerId === peerId && multiplayerHostConnections.get(connectionPeer)?.open
+                            );
+                            if (!multiplayerLeavingRoom && peerId && !stillConnected) {
+                                scheduleHostPlayerDeparture(peerId);
+                            }
+                        });
+                    });
+                    peer.on('error', error => {
+                        // Sayfa yenilenince eski bağlantı kodu sunucudan birkaç saniye geç düşebilir
+                        if (error.type === 'unavailable-id' && hostPeerRetries < 10) {
+                            hostPeerRetries++;
+                            setMultiplayerNotice(`Oda bağlantı kodu yenileniyor (${hostPeerRetries}/10)…`, 'amber');
+                            setTimeout(() => {
+                                if (!multiplayerLeavingRoom && peer === multiplayerPeer) startHostPeer();
+                            }, 3000);
+                            return;
+                        }
+                        console.error('Multiplayer host connection error.', error);
+                        setMultiplayerNotice(error.type === 'unavailable-id'
+                            ? 'Bu oyunun bağlantı kodu başka bir oturumda kullanılıyor. Yeni oda kurup tekrar deneyin.'
+                            : 'Oda bağlantısında hata oluştu (yerel sekme kanalı aktif).', 'amber');
+                    });
+                };
+                startHostPeer();
             } else {
                 document.getElementById('setup-modal').classList.remove('hidden');
                 const sendClientHello = () => {
@@ -19292,18 +19388,35 @@
                 if (typeof Peer === 'undefined') {
                     return;
                 }
-                multiplayerPeer = new Peer();
-                multiplayerPeer.on('open', () => {
-                    connectMultiplayerClient();
-                });
-                multiplayerPeer.on('error', error => {
-                    if (error.type === 'peer-unavailable') {
-                        setMultiplayerNotice('Host oyun bağlantısı hazırlanıyor; tekrar deneniyor…', 'amber');
-                    } else {
-                        console.error('Multiplayer client connection error.', error);
-                    }
-                    scheduleMultiplayerReconnect();
-                });
+                const startClientPeer = () => {
+                    const peer = new Peer();
+                    multiplayerPeer = peer;
+                    keepPeerSignalingAlive(peer);
+                    peer.on('open', () => {
+                        connectMultiplayerClient();
+                    });
+                    peer.on('error', error => {
+                        if (error.type === 'peer-unavailable') {
+                            setMultiplayerNotice('Host oyun bağlantısı hazırlanıyor; tekrar deneniyor…', 'amber');
+                            if (multiplayerClientConnection && !multiplayerClientConnection.open) {
+                                const failedConnection = multiplayerClientConnection;
+                                multiplayerClientConnection = null;
+                                failedConnection.close();
+                            }
+                        } else {
+                            console.error('Multiplayer client connection error.', error);
+                        }
+                        scheduleMultiplayerReconnect();
+                    });
+                    peer.on('close', () => {
+                        if (multiplayerLeavingRoom || peer !== multiplayerPeer) return;
+                        multiplayerClientConnection = null;
+                        setTimeout(() => {
+                            if (!multiplayerLeavingRoom && peer === multiplayerPeer) startClientPeer();
+                        }, 3000);
+                    });
+                };
+                startClientPeer();
             }
         }
 
