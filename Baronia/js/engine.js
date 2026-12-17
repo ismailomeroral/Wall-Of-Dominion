@@ -581,7 +581,7 @@
       breakdown.push({ label: 'Market İşletme Gelirleri', amount: marketBonus });
     }
     if (interestBonus > 0) {
-      breakdown.push({ label: '%5 Banka Mevduat Faizi', amount: interestBonus });
+      breakdown.push({ label: '%5 Banka Mevduat Faizi (en çok ' + BD.BANK_INTEREST_MAX + '₺)', amount: interestBonus });
     }
 
     recordTransaction(

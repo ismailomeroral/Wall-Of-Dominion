@@ -1959,7 +1959,7 @@
       } else if (shopId === 'market') {
         numbersText = 'Başlangıç: +' + stats.startBonus + '₺ • Durma: +' + stats.landRent + '₺';
       } else if (shopId === 'kafe') {
-        numbersText = 'Durma: +' + stats.landRent + '₺ • Mahalle: +%25';
+        numbersText = 'Durma: +' + stats.landRent + '₺ • Mahalle: +%' + Math.round(BD.KAFE_BONUS_BY_LEVEL[1] * 100);
       } else {
         numbersText = 'Yüksek Kira: +' + stats.landRent + '₺';
       }
@@ -2125,7 +2125,7 @@
           ((tile.baseFee || 50) + ((Engine.getTileEffectiveNumbers(runtime.state, hub.tileIndex) || {}).hubExtraFee || 0)) +
           '₺ + Zar × ' +
           (tile.perDieFee || 35) +
-          '₺</strong> yol ücreti ödeyeceksin.';
+          '₺</strong> yol ücreti ödeyeceksin. Yolda geçtiğin rakip dondurmacılar da ücret alır.';
       btnsHtml =
         (hub.isOwner ? '<button type="button" id="btn-hub-skip" class="btn btn-ghost">Burada Kal</button>' : '') +
         '<button type="button" id="btn-hub-roll" class="btn btn-primary btn-lg">🚕 Taksi Zarı At (1–6)</button>';
@@ -2360,7 +2360,7 @@
       var loanBadge = hasActiveLoan
         ? '<span class="pill pill-gold">Aktif Kredi Var</span>'
         : player && player.loansTakenCount === 0
-        ? '<span class="pill pill-emerald">🎉 %0 FAİZ</span>'
+        ? '<span class="pill pill-emerald">🎉 500₺ %0 FAİZ</span>'
         : '<span class="pill">3 Tur Ödemesiz</span>';
 
       bodyHtml =
@@ -2443,7 +2443,7 @@
       bodyHtml =
         '<div class="atm-sub-card">' +
         '<div style="font-size:1.1rem;font-weight:800;color:#ffffff;">Ne kadar nakit yatırmak istiyorsun?</div>' +
-        '<div style="font-size:0.8rem;color:#7dd3fc;margin-top:4px;">Her Başlangıç geçişinde bankadaki parana +%5 faiz işler! Cüzdan: <strong>' +
+        '<div style="font-size:0.8rem;color:#7dd3fc;margin-top:4px;">Her Başlangıç geçişinde bankadaki parana +%5 faiz işler (en çok ' + BD.BANK_INTEREST_MAX + '₺)! Cüzdan: <strong>' +
         formatMoney(cashBal) +
         '</strong></div>' +
         '<div class="quick-amt-row" style="justify-content:center;margin-top:14px;">' +
@@ -2572,7 +2572,7 @@
           '<div>' +
           '<strong style="color:#fde68a;">' +
           (isFirstZero
-            ? '🎉 ÖZEL FIRSAT: İlk Kredinde %0 FAİZ!'
+            ? '🎉 ÖZEL FIRSAT: İlk kredin Esnaf Kredisi olursa %0 FAİZ!'
             : '🏦 BARONIA VIP KREDİ MASASI') +
           '</strong>' +
           '<div style="font-size:0.78rem;color:#e2e8f0;">Onayladığın anda tutar banka hesabına geçer ve 3 tur taksit ödemezsin.</div>' +
@@ -2941,7 +2941,7 @@
       '<div class="modal-header">' +
         '<div>' +
         '<h2 class="modal-title">📊 İstanbul Mahalleleri &amp; İşletme Tablosu</h2>' +
-        '<p class="modal-subtitle">Aynı mahalledeki Kafe gelirleri +%25/+%35/+%50, 3/3 Mahalle Hakimiyeti +%50 (1.5x) ekstra gelir sağlar. Aynı türden 3 binan olunca Sv.2 ve Sv.3\'e yükseltebilirsin (Yerinde 1x, uzaktan 2.5x maliyet).</p>' +
+        '<p class="modal-subtitle">Aynı mahalledeki Kafe gelirleri +%40/+%55/+%75, 3/3 Mahalle Hakimiyeti +%50 (1.5x) ekstra gelir sağlar. Aynı türden 3 binan olunca Sv.2 ve Sv.3\'e yükseltebilirsin (Yerinde 1x, uzaktan 2.5x maliyet).</p>' +
         '</div>' +
         '<button type="button" id="modal-close-rules" class="modal-close-btn">✕</button>' +
         '</div>' +
@@ -3159,7 +3159,7 @@
 
         var tipHtml =
           !eff.isClosed && eff.kafeCount === 0 && !eff.hasMonopoly
-            ? '<div class="receipt-tip">💡 İpucu: Aynı mahallede ☕ Kafe açarsan +%25–%50, 3 arsayı tamamlayarak Mahalle Hakimiyeti kurarsan +%50 (1.5x) ekstra gelir eklenir.</div>'
+            ? '<div class="receipt-tip">💡 İpucu: Aynı mahallede ☕ Kafe açarsan +%40–%75, 3 arsayı tamamlayarak Mahalle Hakimiyeti kurarsan +%50 (1.5x) ekstra gelir eklenir.</div>'
             : '';
 
         innerHtml =
@@ -3339,9 +3339,9 @@
       }
     } else if (tile.type === 'corner') {
       tagText = 'Köşe Hücresi';
-      if (tile.subtype === 'start') ruleDesc = 'Geçerken +500₺, tam üstünde durursan +1.000₺ (+ Market gelirlerin + %5 Banka Faizi)!';
+      if (tile.subtype === 'start') ruleDesc = 'Geçerken +500₺, tam üstünde durursan +1.000₺ (+ Market gelirlerin + %5 Banka Faizi, en çok ' + BD.BANK_INTEREST_MAX + '₺)!';
       else if (tile.subtype === 'zabita') ruleDesc = '1 tur bekle veya 200₺ ödeyip zar atarak hemen çık.';
-      else if (tile.subtype === 'musteri_akini') ruleDesc = 'Sahip olduğun işletmelerin toplam değerinin %20’si kadar anında sıcak nakit ciro!';
+      else if (tile.subtype === 'musteri_akini') ruleDesc = 'Dükkan ve ikonlarının toplam değerinin %' + Math.round(BD.CUSTOMER_RUSH_RATE * 100) + '’u kadar nakit ciro (en az ' + BD.CUSTOMER_RUSH_MIN + '₺, en çok ' + BD.CUSTOMER_RUSH_MAX + '₺)!';
       else if (tile.subtype === 'tadilat') ruleDesc = 'En değerli dükkanını 1 tur kapat veya %15 bakım ücreti öde.';
     } else if (tile.type === 'toptanci') {
       tagText = 'Toptancı Fırsat';

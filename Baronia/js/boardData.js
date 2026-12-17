@@ -6,7 +6,7 @@
   var STARTING_CASH = 1500;
   var STARTING_BANK = 1500;
   // Later seats get extra bank money to offset the first mover's head start on plots
-  var SEAT_START_BONUS = 100;
+  var SEAT_START_BONUS = 200;
   var BANK_INTEREST_RATE = 0.05;
   // Without a cap the interest compounds every lap and rich players can never go bankrupt
   var BANK_INTEREST_MAX = 200;
@@ -17,7 +17,7 @@
   var CUSTOMER_RUSH_RATE = 0.1;
   var CUSTOMER_RUSH_MIN = 150;
   var CUSTOMER_RUSH_MAX = 500;
-  var KAFE_BONUS_PER_SHOP = 0.25;
+  var KAFE_BONUS_PER_SHOP = 0.4;
   var MONOPOLY_BONUS = 0.5;
   var MAX_ACTIVE_LOANS = 1;
   var LOAN_GRACE_TURNS = 3;
@@ -25,7 +25,7 @@
   var MAX_BUILDING_LEVEL = 3;
   var REMOTE_UPGRADE_MULTIPLIER = 2.5;
   var LEVEL_INCOME_MULTIPLIERS = [0, 1.0, 1.75, 2.75];
-  var KAFE_BONUS_BY_LEVEL = [0, 0.25, 0.35, 0.5];
+  var KAFE_BONUS_BY_LEVEL = [0, 0.4, 0.55, 0.75];
   var UPGRADE_COST_FACTORS = { 2: 1.0, 3: 1.4 };
 
   function round5(n) {
@@ -140,7 +140,7 @@
       name: 'Market',
       icon: '🛒',
       color: '#10b981',
-      shortRule: 'Başlangıç noktasından her geçişinde sabit ekstra ciro getirir.',
+      shortRule: 'Başlangıçtan her geçişinde ekstra ciro getirir, duran rakipten orta karar kira alır.',
       tiers: {
         1: { level: 1, name: 'Bakkal', icon: '🧺' },
         2: { level: 2, name: 'Market', icon: '🛒' },
@@ -152,7 +152,7 @@
       name: 'Kafe',
       icon: '☕',
       color: '#b45309',
-      shortRule: 'Aynı mahalledeki diğer dükkanlarının gelirini artırır (Sv.1 +%25, Sv.2 +%35, Sv.3 +%50).',
+      shortRule: 'Aynı mahalledeki diğer dükkanlarının gelirini artırır (Sv.1 +%40, Sv.2 +%55, Sv.3 +%75).',
       tiers: {
         1: { level: 1, name: 'Kahve Büfesi', icon: '☕' },
         2: { level: 2, name: 'Butik Kafe', icon: '🥐' },
@@ -182,45 +182,45 @@
 
   var SHOP_TABLE = {
     esenler: {
-      dondurmaci: { cost: 180, passFee: 25, landRent: 50, startBonus: 0 },
-      market: { cost: 250, passFee: 0, landRent: 30, startBonus: 70 },
-      kafe: { cost: 280, passFee: 0, landRent: 60, startBonus: 0 },
+      dondurmaci: { cost: 190, passFee: 25, landRent: 50, startBonus: 0 },
+      market: { cost: 250, passFee: 0, landRent: 100, startBonus: 40 },
+      kafe: { cost: 280, passFee: 0, landRent: 120, startBonus: 0 },
       magaza: { cost: 450, passFee: 0, landRent: 240, startBonus: 0 }
     },
     uskudar: {
-      dondurmaci: { cost: 220, passFee: 30, landRent: 60, startBonus: 0 },
-      market: { cost: 300, passFee: 0, landRent: 35, startBonus: 85 },
-      kafe: { cost: 340, passFee: 0, landRent: 70, startBonus: 0 },
+      dondurmaci: { cost: 230, passFee: 30, landRent: 60, startBonus: 0 },
+      market: { cost: 300, passFee: 0, landRent: 120, startBonus: 50 },
+      kafe: { cost: 340, passFee: 0, landRent: 140, startBonus: 0 },
       magaza: { cost: 540, passFee: 0, landRent: 290, startBonus: 0 }
     },
     kadikoy: {
-      dondurmaci: { cost: 270, passFee: 40, landRent: 75, startBonus: 0 },
-      market: { cost: 375, passFee: 0, landRent: 45, startBonus: 105 },
-      kafe: { cost: 420, passFee: 0, landRent: 90, startBonus: 0 },
+      dondurmaci: { cost: 285, passFee: 40, landRent: 75, startBonus: 0 },
+      market: { cost: 375, passFee: 0, landRent: 155, startBonus: 65 },
+      kafe: { cost: 420, passFee: 0, landRent: 180, startBonus: 0 },
       magaza: { cost: 675, passFee: 0, landRent: 360, startBonus: 0 }
     },
     bakirkoy: {
-      dondurmaci: { cost: 325, passFee: 45, landRent: 90, startBonus: 0 },
-      market: { cost: 450, passFee: 0, landRent: 55, startBonus: 125 },
-      kafe: { cost: 500, passFee: 0, landRent: 110, startBonus: 0 },
+      dondurmaci: { cost: 340, passFee: 45, landRent: 90, startBonus: 0 },
+      market: { cost: 450, passFee: 0, landRent: 185, startBonus: 75 },
+      kafe: { cost: 500, passFee: 0, landRent: 220, startBonus: 0 },
       magaza: { cost: 810, passFee: 0, landRent: 430, startBonus: 0 }
     },
     besiktas: {
-      dondurmaci: { cost: 400, passFee: 55, landRent: 110, startBonus: 0 },
-      market: { cost: 550, passFee: 0, landRent: 65, startBonus: 155 },
-      kafe: { cost: 620, passFee: 0, landRent: 130, startBonus: 0 },
+      dondurmaci: { cost: 420, passFee: 55, landRent: 110, startBonus: 0 },
+      market: { cost: 550, passFee: 0, landRent: 220, startBonus: 95 },
+      kafe: { cost: 620, passFee: 0, landRent: 260, startBonus: 0 },
       magaza: { cost: 990, passFee: 0, landRent: 530, startBonus: 0 }
     },
     nisantasi: {
-      dondurmaci: { cost: 470, passFee: 65, landRent: 130, startBonus: 0 },
-      market: { cost: 650, passFee: 0, landRent: 80, startBonus: 180 },
-      kafe: { cost: 730, passFee: 0, landRent: 155, startBonus: 0 },
+      dondurmaci: { cost: 495, passFee: 65, landRent: 130, startBonus: 0 },
+      market: { cost: 650, passFee: 0, landRent: 270, startBonus: 110 },
+      kafe: { cost: 730, passFee: 0, landRent: 310, startBonus: 0 },
       magaza: { cost: 1170, passFee: 0, landRent: 625, startBonus: 0 }
     },
     bebek: {
-      dondurmaci: { cost: 580, passFee: 80, landRent: 160, startBonus: 0 },
-      market: { cost: 800, passFee: 0, landRent: 95, startBonus: 225 },
-      kafe: { cost: 900, passFee: 0, landRent: 190, startBonus: 0 },
+      dondurmaci: { cost: 610, passFee: 80, landRent: 160, startBonus: 0 },
+      market: { cost: 800, passFee: 0, landRent: 325, startBonus: 135 },
+      kafe: { cost: 900, passFee: 0, landRent: 380, startBonus: 0 },
       magaza: { cost: 1440, passFee: 0, landRent: 770, startBonus: 0 }
     }
   };
@@ -237,7 +237,7 @@
     // Bottom Edge (0..9, displayed Right -> Left)
     { index: 0, type: 'corner', subtype: 'start', name: 'Başlangıç', icon: '🏁', subtitle: '+500₺ / +1.000₺' },
     { index: 1, type: 'plot', neighborhoodId: 'esenler', name: 'Esenler Meydan', icon: '🏗️' },
-    { index: 2, type: 'event', name: 'Olay', icon: '🎲', subtitle: 'Sürpriz Kart' },
+    { index: 2, type: 'toptanci', name: 'Toptancı Fırsat', icon: '📦', subtitle: 'İstediğin Kareye Git' },
     { index: 3, type: 'plot', neighborhoodId: 'esenler', name: 'Dörtyol Arsa', icon: '🏗️' },
     { index: 4, type: 'plot', neighborhoodId: 'esenler', name: 'Atışalanı', icon: '🏗️' },
     { index: 5, type: 'utility', utilityKind: 'taksi', name: 'Taksi Durağı', icon: '🚕', cost: 400, baseFee: 50, perDieFee: 35, subtitle: '1–6 Ek Zar + Yol Ücreti' },
@@ -259,7 +259,7 @@
     { index: 19, type: 'plot', neighborhoodId: 'bakirkoy', name: 'Florya', icon: '🏗️' },
 
     // Top Edge (20..29, displayed Left -> Right)
-    { index: 20, type: 'corner', subtype: 'musteri_akini', name: 'Müşteri Akını', icon: '🎉', subtitle: '+%20 İşletme Cirosu' },
+    { index: 20, type: 'corner', subtype: 'musteri_akini', name: 'Müşteri Akını', icon: '🎉', subtitle: '+%10 İşletme Cirosu' },
     { index: 21, type: 'plot', neighborhoodId: 'besiktas', name: 'Beşiktaş Çarşı', icon: '🏗️' },
     { index: 22, type: 'toptanci', name: 'Toptancı Fırsat', icon: '📦', subtitle: 'İstediğin Kareye Git' },
     { index: 23, type: 'plot', neighborhoodId: 'besiktas', name: 'Ortaköy', icon: '🏗️' },
@@ -275,7 +275,7 @@
     { index: 31, type: 'landmark', name: 'İstiklal Caddesi', icon: '🚋', cost: 750, baseRent: 240, subtitle: 'Hazır İkon' },
     { index: 32, type: 'event', name: 'Olay', icon: '🎲', subtitle: 'Sürpriz Kart' },
     { index: 33, type: 'tax', subtype: 'per_shop', name: 'Maliye Vergisi', icon: '🧾', perProperty: 80, subtitle: 'Mülk Başına 80₺' },
-    { index: 34, type: 'toptanci', name: 'Toptancı Fırsat', icon: '📦', subtitle: 'İstediğin Kareye Git' },
+    { index: 34, type: 'event', name: 'Olay', icon: '🎲', subtitle: 'Sürpriz Kart' },
     { index: 35, type: 'utility', utilityKind: 'heliport', name: 'Boğaz Heliportu', icon: '🚁', cost: 500, baseFee: 170, subtitle: 'VIP Harç / Sahibine Uçuş' },
     { index: 36, type: 'plot', neighborhoodId: 'bebek', name: 'Arnavutköy', icon: '🏗️' },
     { index: 37, type: 'plot', neighborhoodId: 'bebek', name: 'Bebek Sahil', icon: '🏗️' },

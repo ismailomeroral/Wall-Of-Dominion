@@ -3,7 +3,12 @@ const assert = require('assert');
 const E = require('../js/engine.js');
 const BD = require('../js/boardData.js');
 
-const mk = (n) => E.createGameState(Array.from({ length: n }, (_, i) => ({ id: 'p' + i, name: 'P' + i })));
+// Koltuk bonusu testleri karıştırmasın diye herkes eşit parayla başlar; bonusun kendisi ayrıca sınanır
+const mk = (n) => {
+  const s = E.createGameState(Array.from({ length: n }, (_, i) => ({ id: 'p' + i, name: 'P' + i })));
+  s.players.forEach((p) => { p.bank = BD.STARTING_BANK; });
+  return s;
+};
 const plot = (ownerId, shopType, costPaid) => ({ ownerId, type: 'plot', shopType, level: 1, costPaid, closedTurnsRemaining: 0 });
 const go = (s, pid, a) => { const r = E.dispatchAction(s, pid, a); assert.ok(!r.error, a.type + ': ' + r.error); return r.state; };
 const fail = (s, pid, a) => assert.ok(E.dispatchAction(s, pid, a).error, a.type + ' reddedilmeliydi');
@@ -29,13 +34,12 @@ const loan = (installment, remaining, count) => ({ id: 'L', name: 'Kredi', insta
   Object.assign(s.players[0], { cash: 0, bank: 0, pos: 39 });
   s.players[0].loans = [loan(5000, 10000, 2)];
   s.ownership[1] = plot('p1', 'dondurmaci', 180);
-  s.ownership[3] = plot('p1', 'dondurmaci', 180);
   s = go(s, 'p0', { type: 'ROLL_DICE', forcedDice: 3 });
   assert.ok(s.pendingDebt.isLoanInstallment);
   s.players[0].bank = 20000;
   s = go(s, 'p0', { type: 'PAY_PENDING_DEBT' });
   assert.strictEqual(s.players[0].loans[0].remainingInstallments, 1);
-  assert.strictEqual(s.phase, 'DRAW_EVENT_CARD');
+  assert.strictEqual(s.phase, 'CHOOSE_TELEPORT');
 }
 { // taksit borcundayken krediyi kapatmak taksiti ikinci kez tahsil etmez
   let s = mk(2);
@@ -92,6 +96,64 @@ const loan = (installment, remaining, count) => ({ id: 'L', name: 'Kredi', insta
   s = go(s, 'p1', { type: 'AUCTION_BID', amount: 500 });
   assert.strictEqual(s.ownership[1].ownerId, 'p1');
   assert.strictEqual(s.ownership[1].closedTurnsRemaining, 1);
+}
+{ // sonra başlayan daha çok parayla başlar
+  const s = E.createGameState([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
+  assert.deepStrictEqual([funds(s, 0), funds(s, 1), funds(s, 2)], [3000, 3000 + BD.SEAT_START_BONUS, 3000 + 2 * BD.SEAT_START_BONUS]);
+}
+{ // Müşteri Akını: oran, alt ve üst sınır
+  const gain = (cost) => {
+    let s = mk(2);
+    s.players[0].pos = 19;
+    if (cost) s.ownership[1] = plot('p0', 'magaza', cost);
+    s = go(s, 'p0', { type: 'ROLL_DICE', forcedDice: 1 });
+    return funds(s, 0) - 3000;
+  };
+  assert.deepStrictEqual([gain(0), gain(3000), gain(90000)], [BD.CUSTOMER_RUSH_MIN, 300, BD.CUSTOMER_RUSH_MAX]);
+}
+{ // banka faizi tavanlı
+  let s = mk(2);
+  Object.assign(s.players[0], { pos: 39, bank: 100000 });
+  s = go(s, 'p0', { type: 'ROLL_DICE', forcedDice: 2 });
+  assert.strictEqual(s.players[0].bank, 100000 + BD.START_PASS_BONUS + BD.BANK_INTEREST_MAX);
+}
+{ // iflasta alacaklılar yalnızca alacağını, sırayla alır
+  const s = mk(3);
+  s.ownership[1] = plot('p0', 'magaza', 5000);
+  Object.assign(s.players[0], { cash: 0, bank: 100 });
+  s.phase = 'DEBT_RESOLUTION';
+  s.pendingDebt = { playerId: 'p0', amount: 200, creditorId: 'p1', reason: 'x', queue: [{ playerId: 'p0', amount: 50, creditorId: 'p2', reason: 'y' }] };
+  const r = go(s, 'p0', { type: 'DECLARE_BANKRUPTCY' });
+  assert.deepStrictEqual([funds(r, 1), funds(r, 2)], [3200, 3050]);
+}
+{ // ilk kredide yalnızca Esnaf Kredisi faizsiz
+  assert.deepStrictEqual(E.getAvailableLoanOffers(mk(2), 'p0').map((o) => o.isZeroInterest), [true, false, false]);
+}
+{ // taksiyle geçilen dondurmacı ücret alır, ödenemeyen ücret borç sırasına girer
+  const taxi = (bank) => {
+    const s = mk(3);
+    Object.assign(s.players[0], { pos: 5, cash: 0, bank });
+    s.ownership[5] = { ownerId: 'p1', type: 'utility', costPaid: 400, closedTurnsRemaining: 0 };
+    s.ownership[6] = plot('p2', 'dondurmaci', 220);
+    s.phase = 'HUB_ACTION';
+    s.pendingHub = { kind: 'taksi', tileIndex: 5, ownerId: 'p1', isOwner: false };
+    return go(s, 'p0', { type: 'RESOLVE_HUB', choice: 'roll', forcedDice: 3 });
+  };
+  const fee = BD.SHOP_TABLE.uskudar.dondurmaci.passFee;
+  let s = taxi(1000);
+  assert.deepStrictEqual([funds(s, 0), funds(s, 1), funds(s, 2), s.phase], [845 - fee, 3155, 3000 + fee, 'BUY_PLOT']);
+  s = taxi(10);
+  s.players[0].bank = 1000;
+  s = go(s, 'p0', { type: 'PAY_PENDING_DEBT' });
+  assert.strictEqual(s.phase, 'DEBT_RESOLUTION');
+  s = go(s, 'p0', { type: 'PAY_PENDING_DEBT' });
+  assert.deepStrictEqual([funds(s, 0), funds(s, 1), funds(s, 2), s.phase], [845 - fee, 3155, 3000 + fee, 'BUY_PLOT']);
+}
+{ // kopan insanın yerine oynanan hamle onun adına yatırım kredisi çekmez
+  const s = mk(2);
+  Object.assign(s.players[0], { pos: 39, cash: 0, bank: 100 });
+  s.phase = 'BUY_PLOT';
+  assert.strictEqual(E.chooseBotAction(s, true).type, 'SKIP_BUY');
 }
 console.log('kural testleri tamam');
 
